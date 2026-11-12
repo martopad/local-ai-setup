@@ -101,6 +101,12 @@ vllm_endpoints:
   - provider: "vllm-m5"
     name: "m5ai01 (Strix Halo, llama-swap / vLLM ROCm)"
     base_url: "http://192.0.2.4:8000/v1"
+    # providerOptions: the openai-compatible provider merges unknown settings
+    # keys into every request body sent to this endpoint.
+    #  - preserve_thinking: keep earlier assistant reasoning in the replayed conversation, so the
+    #    prompt stays a stable prefix-cache key across turns.
+    settings:
+      preserve_thinking: true
     models:
       # MILESTONE BACKLOG (gufo cutover): demoted 2026-11-11, the strix engine is the
       # resident engine. context == gufo's --context; output == gufo's
