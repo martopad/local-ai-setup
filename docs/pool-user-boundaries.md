@@ -30,6 +30,19 @@ Notes:
 The Ansible inventory already encodes the prod connections
 (`ansible_user: prod` + per-box `ansible_private_key_file`).
 
+### Box-to-box keys (peer relay paths)
+
+| Holder | Key file | Reaches | Note |
+|---|---|---|---|
+| prod@m5ai01 | `/home/prod/.ssh/id_ed25519_m5ai02` | `prod@m5ai02` | pubkey registered in m5ai02's prod `authorized_keys` |
+| prod@m5ai02 | `/home/prod/.ssh/id_ed25519_m5ai01` (= desktop `prod-m5ai01`) | `prod@m5ai01` | the desktop's `prod-m5ai01` pubkey is already registered on m5ai01's prod; added to m5ai02 2026-11-17 |
+| root@m5ai02 | `/root/.ssh/id_ed25519` | `root@m5ai01` | the root relay leg (dspark/upstream image relays); NOT authorized for `prod@m5ai01` |
+
+Bulk relay convention: run the rsync **on the source box** (it cannot address
+two remote endpoints from the desktop). Prefer the prod→prod leg so relayed
+files land `prod:prod`-owned; if the root leg is used, `chown prod:prod` the
+landing files afterward (root-created artifacts are root-owned).
+
 ## Boundary rules — which context runs what
 
 | Operation | Context / command form |
