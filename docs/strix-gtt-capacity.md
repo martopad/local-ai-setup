@@ -1,6 +1,6 @@
 # Strix Halo GTT pool and capacity ceilings
 
-Status: **2026-11-17, post Option-B change.** Both m5 boxes now run
+Status: **2026-11-18.** Both m5 boxes now run
 `ttm.pages_limit=ttm.page_pool_size=33554432` in GRUB. The pool's real ceiling on
 this hardware/kernel is **124.44 GiB**, not the 128 GiB the page count implies.
 
@@ -96,6 +96,8 @@ which is compute scaling, not exchange bandwidth.
   referenced above): <https://github.com/botAGI/strix-halo-llm-benchmarks>
 - **Kernel:** `torvalds/linux@5e70f68` — amdgpu GTT cap to backing physical RAM
   (our boot log: "Capping GTT to 127421M to not exceed available system memory").
+- **Upstream engine repo — `hyukudan/strix-halo-engine-lab`** (the tree every pool
+  engine image is built from):
 
 ### Our own evidence (both m5 boxes, 2026-11-17)
 
