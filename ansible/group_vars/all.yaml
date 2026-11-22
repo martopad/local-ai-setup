@@ -132,6 +132,8 @@ vllm_endpoints:
 # Cache base for the container volume mounts: absolute per host —
 # llama-swap does not expand $HOME. host_vars may point it elsewhere.
 podman_cache_base: "{{ ansible_user_dir }}/.cache"
+# Share base for the SGLang runtime (chat template, API keys, logs, caches).
+sglang_share_base: "{{ ansible_user_dir }}/.local/share/sglang-rtx5090-mtp"
 
 gpu_podman_flags:
   - "--device nvidia.com/gpu=all"
@@ -373,61 +375,152 @@ target_models:
     opencode_enabled: true
 
   # ---------------------------------------------------------------------------
-  # Qwen3.8 27B (NVFP4 RTX 5090 build), text-only. GDN hybrid; the
-  # current daily driver (serving this conversation).
+  # Qwen3.8 27B Gittensor MTP (NVFP4 + grafted MTP head), text+image.
+  # SGLang v0.5.23 (localhost/sglang-rtx5090-mtp:0.5.23) with the k1 patches
+  # baked in; EAGLE MTP speculative decoding (3 steps / topk 1 / 4 draft
+  # tokens) + ReplaySSM. The desktop launcher (sglang-rtx5090-mtp/scripts/
+  # launch.sh) is the reference recipe; this entry adapts it to llama-swap's
+  # podman lifecycle.
   #
-  # Calibrated 2026-11-08 from the vLLM startup log (v0.32.0): CUDA-
-  # visible total 31.44 GiB, free at startup 28.89, weights + non-torch
-  # 17.44 GiB, peak activation 2.21, KV pool 8.66 GiB = 271,183 tokens
-  # >= 262,144 (1.03x headroom). Reasoning effort defaults to xhigh via
-  # the chat template kwargs; the opencode variants below pin it.
+  # Calibration (native Linux, RTX 5090): MEM_FRACTION=0.835 and CTX=251937
+  # are hand-pinned. The desktop launcher's auto-sizing uses WSL2 constants
+  # (WDDM reserve / CUDA-hidden), which do not apply here; the 0.835 fraction
+  # yields an actual KV pool ~273K tokens (the 2026-11-20 log at 0.76 gave
+  # 200411), enough for the 251937 window. MAMBA_SLOTS=5 is the repo's
+  # MIN_SLOTS for SKIP_LOCK=0 and MAX_RUNNING=1 (RATIO*MAX_RUNNING+1).
+  #
+  # API keys: the llama-swap proxy forwards the client's Authorization header
+  # and opencode sends apiKey "unused", so the SGLang backend runs without
+  # --api-key. The backend is published only on 127.0.0.1:${PORT}; the
+  # llama-swap endpoint is the LAN-facing boundary.
   # ---------------------------------------------------------------------------
   - id: "qwen3.8-27b-text"
-    name: "Qwen3.8 27B (NVFP4 RTX 5090) Text"
-    opencode_name: "Qwen3.8 27B (NVFP4) No Vision Encoder"
-    vllm_image: "localhost/vllm-openai:0.32.0-nvfp4-fix"
-    max_model_len: 262144
-    weights_gb: 17.4
-    kv_cache_per_token_gb: 0.0000319
-    limit_output: 32768
-    container_name: "vllm-qwen38-27b-text"
-    podman_flags:
-      - "--device nvidia.com/gpu=all"
-      - "--group-add keep-groups"
-      - "--ipc=host"
-      - "--env VLLM_HAS_FLASHINFER_CUBIN=1"
-      - "-p 127.0.0.1:${PORT}:8000"
-      - "-v {{ podman_cache_base }}/huggingface:/root/.cache/huggingface:z"
-      - "-v {{ podman_cache_base }}/vllm:/root/.cache/vllm:z"
-      - "-v {{ podman_cache_base }}/vllm-parsers:/parsers:z"
-    vllm_args:
-      - "--model gittensor-model-hub/Qwen3.8-27B-NVFP4-RTX5090"
-      - "--served-model-name qwen3.8-27b-text"
-      - "--tensor-parallel-size 1"
-      - "--trust-remote-code"
-      - "--quantization modelopt"
-      - "--gpu-memory-utilization 0.90"
-      - "--max-num-seqs 1"
-      - "--kv-cache-dtype fp8"
-      - "--max-num-batched-tokens 4096"
-      - "--reasoning-parser qwen3"
-      - "--enable-auto-tool-choice"
-      - "--tool-call-parser qwen3_xml"
-      - "--default-chat-template-kwargs '{\"enable_thinking\":true,\"preserve_thinking\":true,\"reasoning_effort\":\"xhigh\"}'"
+    name: "Qwen3.8 27B Gittensor MTP"
+    opencode_name: "Qwen3.8 27B Gittensor MTP"
+    max_model_len: 251937
+    limit_output: 16384
+    container_name: "sglang-qwen38-27b-text"
+    cmd_block: |
+      podman run --rm --init \
+        --name sglang-qwen38-27b-text \
+        --device nvidia.com/gpu=all \
+        --group-add keep-groups \
+        --ipc=host \
+        --ulimit memlock=-1:-1 \
+        -p 127.0.0.1:${PORT}:8000 \
+        -v {{ podman_cache_base }}/huggingface:/workspace/hf:z \
+        -v {{ sglang_share_base }}:/workspace/sglang:z \
+        -e HF_HOME=/workspace/hf \
+        -e SERVE_ROOT=/workspace/sglang \
+        -e SGLANG_CACHE_DIR=/workspace/sglang/cache \
+        -e PYTHONPYCACHEPREFIX=/workspace/sglang/cache/pycache/0.5.23 \
+        -e HF_HUB_OFFLINE=1 \
+        -e SGLANG_EMPTY_CACHE_INTERVAL=30 \
+        -e SGLANG_ENABLE_HEALTH_ENDPOINT_GENERATION=false \
+        -e SGLANG_FLASHINFER_AUTOTUNE_EXTEND=1 \
+        -e SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK=0 \
+        -e SGLANG_OFFLOAD_EMBEDDING_TO_HOST=1 \
+        -e SGLANG_KV_SKIP_UNIT_SCALE_DIV=1 \
+        -e SGLANG_AUTOTUNE_TARGET_LMHEAD=1 \
+        -e SGLANG_ATTN_MLP_SILU_FP4_FUSION=1 \
+        localhost/sglang-rtx5090-mtp:0.5.23 \
+        bash -lc '
+          set -Eeuo pipefail
+          umask 077
+
+          source /opt/sglang-rtx5090-mtp/deploy/vastai/env.sh
+
+          MODEL=/workspace/hf/local/gittensor-mtp
+          test -s "$MODEL/mtp.safetensors"
+          test -s "$SERVE_ROOT/templates/qwen3.8-upstream.jinja"
+
+          read -r FREE TOTAL < <(
+            python3 -c "import torch; f,t=torch.cuda.mem_get_info(0); print(f >> 20, t >> 20)"
+          )
+
+          MAMBA_SLOTS=5
+          MEM_FRACTION=0.835
+          EST_POOL=$(python3 -c "import sys; f,t,s=map(float,sys.argv[1:]); print(int((f*t-15700-100-74.8125*(s+1)-12)*1024/34))" "$MEM_FRACTION" "$TOTAL" "$MAMBA_SLOTS")
+
+          CTX=251937
+
+          if [ "$CTX" -lt 8192 ]; then
+            echo "Insufficient GPU memory for SGLang: estimated KV pool $EST_POOL tokens" >&2
+            exit 1
+          fi
+
+          echo "RTX 5090: $FREE/$TOTAL MiB free"
+          echo "Memory fraction: $MEM_FRACTION"
+          echo "Estimated KV pool: $EST_POOL tokens"
+          echo "Context length: $CTX"
+
+          mkdir -p "$SERVE_ROOT/logs" "$SERVE_ROOT/cache"
+
+          SERVE_ARGS=(
+            sglang serve
+            "$MODEL"
+            --model-type llm
+            --served-model-name qwen3.8-27b
+            --chat-template "$SERVE_ROOT/templates/qwen3.8-upstream.jinja"
+            --context-length "$CTX"
+            --kv-cache-dtype fp8_e4m3
+            --attention-backend flashinfer
+            --mamba-ssm-dtype bfloat16
+            --mem-fraction-static "$MEM_FRACTION"
+            --max-mamba-cache-size "$MAMBA_SLOTS"
+            --disable-prefill-cuda-graph
+            --chunked-prefill-size 2048
+            --max-running-requests 1
+            --cuda-graph-max-bs-decode 1
+            --cuda-graph-bs-decode 1
+            --reasoning-parser qwen3
+            --tool-call-parser qwen3_coder
+            --speculative-algorithm EAGLE
+            --speculative-num-steps 3
+            --speculative-eagle-topk 1
+            --speculative-num-draft-tokens 4
+            --enable-linear-replayssm-spec
+            --mamba-radix-cache-strategy extra_buffer_lazy
+            --mamba-max-states-per-path 2
+            --sleep-on-idle
+            --enable-metrics
+            --enable-cache-report
+            --host 0.0.0.0
+            --port 8000
+          )
+
+          echo "SGLang model path: ${SERVE_ARGS[2]}"
+
+          exec "${SERVE_ARGS[@]}" \
+            >> "$SERVE_ROOT/logs/server.log" 2>&1
+        '
+    cmdStop: "podman stop --time 45 --ignore sglang-qwen38-27b-text"
+    proxy: "http://127.0.0.1:${PORT}"
+    checkEndpoint: "/health"
+    ttl: 0
+    use_model_name: "qwen3.8-27b"
+    unload_timeout: 60
+    llama_swap_capabilities:
+      in:
+        - text
+        - image
+      out:
+        - text
+      tools: true
+      context: 251937
     opencode_variants:
       - id: low
         body:
-          reasoningEffort: low
+          chat_template_kwargs:
+            reasoning_effort: low
       - id: medium
         body:
-          reasoningEffort: medium
+          chat_template_kwargs:
+            reasoning_effort: medium
       - id: xhigh
         body:
-          reasoningEffort: xhigh
-    cmdStop: "podman stop -t 30 --ignore vllm-qwen38-27b-text"
-    proxy: "http://127.0.0.1:${PORT}"
-    checkEndpoint: "/health"
-    ttl: 1800
+          chat_template_kwargs:
+            reasoning_effort: xhigh
     opencode_enabled: true
 
   # ---------------------------------------------------------------------------

@@ -45,13 +45,15 @@ models:
 {% for model in llama_swap_models | default(target_models) if model.llama_swap_enabled | default(true) %}
   "{{ model.id }}":
     name: "{{ model.name }}"
-{# Script models (cmd_override): the cmd is a raw host command, not a
-   podman invocation — e.g. the two-box Gufo-TP2 launcher, which
-   shells out to a wrapper that starts the remote rank over SSH and
-   runs the local rank in the foreground. The podman block below is
-   skipped entirely; vLLM args never render for these. Podman-model
-   entries render byte-identically to before. #}
-{% if model.cmd_override is defined %}
+{# Script models: cmd_block is a multi-line raw host command rendered as a
+   YAML block scalar (e.g. the desktop SGLang launcher); cmd_override is a
+   single-line raw host command (e.g. the two-box Gufo-TP2 launcher). The
+   podman block below is skipped entirely for both; vLLM args never render.
+   Podman-model entries render byte-identically to before. #}
+{% if model.cmd_block is defined %}
+    cmd: |
+{{ model.cmd_block | indent(6, first=True) -}}
+{% elif model.cmd_override is defined %}
     cmd: {{ model.cmd_override }}
 {% else %}
     cmd: >-
@@ -86,6 +88,25 @@ models:
     proxy: "{{ model.proxy }}"
     checkEndpoint: {{ model.checkEndpoint }}
     ttl: {{ model.ttl }}
+{% if model.use_model_name is defined %}
+    useModelName: "{{ model.use_model_name }}"
+{% endif %}
+{% if model.unload_timeout is defined %}
+    unloadTimeout: {{ model.unload_timeout }}
+{% endif %}
+{% if model.llama_swap_capabilities is defined %}
+    capabilities:
+{% for key, value in model.llama_swap_capabilities.items() %}
+{% if value is sequence and value is not string %}
+      {{ key }}:
+{% for item in value %}
+        - {{ item }}
+{% endfor %}
+{% else %}
+      {{ key }}: {{ value | to_json }}
+{% endif %}
+{% endfor %}
+{% endif %}
 {% endfor %}
 {% if llama_swap_routing is defined %}
 {# Fail fast if a routing group references a model that is not enabled:
