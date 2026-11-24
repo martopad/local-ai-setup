@@ -552,12 +552,10 @@ it keeps errors and summary lines rather than an arbitrary head and tail.
 `compaction-structured.ts` still has a place; none of the above replace the
 compaction *prompt*.
 
-**Magic Context needs a second model slot, but it does not have to be on the GPU.**
-It runs a background "historian" that compresses history while the main agent
-works. Pointing that at a GPU model would mean a llama-swap cycle per compression,
-which is unusable here — but `historian.opencode.model` takes any
-`provider/model-id`, so a CPU-hosted small model works and sidesteps the conflict.
-See "Running the historian on CPU" below.
+**Magic Context runs a background "historian"** that compresses history while the
+main agent works. `historian.opencode.model` takes any `provider/model-id`; here it
+is the resident GPU model on its no-thinking variant, so no llama-swap cycle is
+needed. See "Running the historian" below.
 
 Measurement plugins worth having, since the budgeting above is guesswork without
 them: Context Analysis, Token Monitor, Tokenscope.
@@ -583,56 +581,26 @@ them: Context Analysis, Token Monitor, Tokenscope.
 - **Never let raw `find`, `ls -R`, or full test logs into the window.** Keep the
   tail of a failure, since that is where the assertion is.
 
-### Running the historian on CPU
+### Running the historian
 
-The historian summarizes a chunk of conversation and emits a short compartment.
-That is prefill-heavy and generation-light, it runs in the background, and it does
-not need a large model — which makes it one of the few genuinely CPU-suitable jobs
-in this stack.
+The historian summarizes a chunk of conversation and emits a short compartment:
+prefill-heavy, generation-light. It runs on the resident GPU model
+(`vllm/qwen3.8-27b-text`, variant `no-thinking`, set in
+`~/.config/opencode/magic-context.jsonc`), since that model is already loaded and
+summarisation needs no reasoning.
 
-Rough arithmetic for a ~20k-token compartment producing a ~2k-token summary, with
-llama.cpp on a modern desktop CPU:
+A CPU historian was tried and dropped (2026-11-24). Generation is
+bandwidth-bound: the 9800X3D's single CCD reads ~60 GB/s, so a 4B BF16 model
+caps near 7 tok/s and even a 4B Q4 near 20. Real historian requests are ~40K
+tokens, whose CPU prefill alone takes minutes.
 
-| Historian model | Prefill | Generation | Total |
-|---|---|---|---|
-| 4B Q4 | ~100s | ~100s | 3-4 min |
-| 8B Q4 | ~200s | ~165s | ~6 min |
+Things that still apply:
 
-Prefill is compute-bound and generation is bandwidth-bound — dual-channel DDR5 is
-roughly 96 GB/s against the 5090's ~1.8 TB/s, so expect 15-25 tok/s of generation
-from a 4B Q4 model rather than the GPU's triple digits.
-
-Setup:
-
-1. Run `llama-server` (not vLLM — its CPU backend is experimental and not built
-   for this) with a 3-8B instruct model on a spare port, as its own systemd user
-   service. Keep it **out of llama-swap**: it has to run concurrently with the GPU
-   model, and llama-swap swaps by default.
-2. Add it as a second opencode provider pointing at that port.
-3. Reference it as `historian.opencode.model` in `magic-context.jsonc`.
-
-Four things that will bite:
-
-- **Pin the thread count.** llama.cpp will happily take every core and starve
-  vLLM's scheduler, tokenizer, and API server, slowing GPU inference. Leave at
-  least four cores free.
-- **Raise `historian_timeout_ms`.** The default is 300000 (5 min), which a 4B
-  single pass fits and an 8B or two-pass run does not.
-- **Set `two_pass: true`.** The project explicitly recommends it for open-weight
-  local models, where single-pass drafts are noisier. It also doubles historian
-  time, so budget for that.
 - **Built-in compaction must be disabled**, or the two systems corrupt each
-  other's state. That means `compaction.auto: false`, and the tuning in "Why
-  compaction fired every 1-3 steps" plus `compaction-structured.ts` stop applying.
-
-The real risk is throughput, not latency. Background work is fine when it keeps
-up; if the GPU generates context faster than a CPU historian can compress it, the
-backlog grows and you end up in the same place. Watch `/ctx-status`.
-
-Note the plugin's default historian is a cloud model
-(`github-copilot/claude-sonnet-4-6`) and the design deliberately prefers
-request-priced cloud routing for these single-prompt background calls. CPU-local is
-going against the grain, which is fine, but it is not the tested path.
+  other's state: `compaction.auto: false`.
+- **The SGLang serve runs one request at a time** (`--max-running-requests 1`),
+  so a historian run and a main-agent turn queue behind each other.
+- **Raise `historian_timeout_ms`** if runs approach the 300000 (5 min) default.
 
 ### On model "forks" with these optimisations
 
