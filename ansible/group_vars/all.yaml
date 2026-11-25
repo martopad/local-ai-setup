@@ -163,17 +163,50 @@ target_models:
   # ---------------------------------------------------------------------------
   # Qwen3.8 27B Gittensor MTP (NVFP4 + grafted MTP head), text+image.
   # SGLang v0.5.23 (localhost/sglang-rtx5090-mtp:0.5.23) with the k1 patches
-  # baked in; EAGLE MTP speculative decoding (3 steps / topk 1 / 4 draft
-  # tokens) + ReplaySSM. The desktop launcher (sglang-rtx5090-mtp/scripts/
+  # baked in; EAGLE MTP speculative decoding (4 steps / topk 1 / 5 draft
+  # tokens; the repo default is 3/4) + ReplaySSM. The desktop launcher (sglang-rtx5090-mtp/scripts/
   # launch.sh) is the reference recipe; this entry adapts it to llama-swap's
   # podman lifecycle.
   #
-  # Calibration (native Linux, RTX 5090): MEM_FRACTION=0.835 and CTX=251937
+  # Calibration (native Linux, RTX 5090): MEM_FRACTION=0.835 and CTX=243712
   # are hand-pinned. The desktop launcher's auto-sizing uses WSL2 constants
-  # (WDDM reserve / CUDA-hidden), which do not apply here; the 0.835 fraction
-  # yields an actual KV pool ~273K tokens (the 2026-11-20 log at 0.76 gave
-  # 200411), enough for the 251937 window. MAMBA_SLOTS=5 is the repo's
-  # MIN_SLOTS for SKIP_LOCK=0 and MAX_RUNNING=1 (RATIO*MAX_RUNNING+1).
+  # (WDDM reserve / CUDA-hidden), which do not apply here. At 0.835 the KV
+  # pool is 245770 tokens with this entry's settings (12 state slots, 4/5
+  # speculation, 2 running + their decode CUDA graphs; boot log 2026-11-25),
+  # so CTX = (pool - 2048) rounded down to 1024 = 243712, the repo
+  # launcher's rule. It was 251937 against the 273K pool of the 5-slot /
+  # 3-step / 1-running recipe. If a change shrinks the pool, re-derive CTX
+  # from the boot log's max_total_num_tokens and update max_model_len and
+  # llama_swap_capabilities.context with it.
+  #
+  # MAMBA_SLOTS=12 (was 5, the repo's MIN_SLOTS for SKIP_LOCK=0 and
+  # MAX_RUNNING=1, i.e. RATIO*MAX_RUNNING+1). A running request pins 4 GDN
+  # state slots and each cached conversation keeps up to 2 (prompt end +
+  # reply end; --mamba-max-states-per-path 2), LRU-evicted. With 5 slots,
+  # a request from another conversation (the magic-context historian) left
+  # room for 1 saved state, so the main session's states were evicted and its
+  # whole cached KV path dropped: KV usage 0.62 -> 0.02, then a 169K-token
+  # full re-prefill (58 s) on the next turn (2026-11-24). 12 = 2 running x 4
+  # pinned + 2 cached conversations x 2 (the running requests' own states are
+  # among the pinned). Cost: ~75 MiB per slot.
+  #
+  # Tuning measured 2026-11-25 (server-side decode medians, uncached
+  # prefill; scratch bench, not committed). Against the 3/4, 1-running,
+  # no-HiCache recipe:
+  #  - speculation 4/5: decode prose ~157 -> 170-176 tok/s, code ~227 ->
+  #    245-256 (accept length 2.6 -> 2.9 / 3.7 -> 4.0). Greedy text departs
+  #    at near-tie tokens (expected when the verify width changes), quality
+  #    equal on inspection. 5/6 was slower on prose (151).
+  #  - --max-running-requests 2: a main-session turn arriving while the
+  #    historian runs waits 5.7 s instead of 11.6 s; single-stream unchanged.
+  #  - HiCache (host-RAM KV tier, k2 patches, 16 GB pinned: ~400K tokens +
+  #    24 GDN state slots): switching back to a 167K-token session after
+  #    another long one hits the cache in 0.29 s instead of a 52 s re-prefill.
+  #    Bit-identical output; decode/prefill unchanged. Costs 16 GB of pinned
+  #    RAM (available ~40 -> ~24 GB on this 60 GB desktop).
+  #  - No gain: --chunked-prefill-size 4096 (long prefill is attention-bound:
+  #    ~3.3K tok/s at 164K), priority scheduling/preemption (the wait is the
+  #    historian's chunked prefill, not a full batch).
   #
   # API keys: the llama-swap proxy forwards the client's Authorization header
   # and opencode sends apiKey "unused", so the SGLang backend runs without
@@ -183,7 +216,7 @@ target_models:
   - id: "qwen3.8-27b-text"
     name: "Qwen3.8 27B Gittensor MTP"
     opencode_name: "Qwen3.8 27B Gittensor MTP"
-    max_model_len: 251937
+    max_model_len: 243712
     limit_output: 16384
     container_name: "sglang-qwen38-27b-text"
     cmd_block: |
@@ -205,6 +238,10 @@ target_models:
         -e SGLANG_ENABLE_HEALTH_ENDPOINT_GENERATION=false \
         -e SGLANG_FLASHINFER_AUTOTUNE_EXTEND=1 \
         -e SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK=0 \
+        -e SGLANG_HICACHE_HOST_ALLOC=cuda \
+        -e SGLANG_HICACHE_NO_STAGED_WRITE_BACK=1 \
+        -e SGLANG_OFFLOAD_EMBEDDING_EXACT_PIN=1 \
+        -e SGLANG_HICACHE_HOST_RESERVE_GB=6 \
         -e SGLANG_OFFLOAD_EMBEDDING_TO_HOST=1 \
         -e SGLANG_KV_SKIP_UNIT_SCALE_DIV=1 \
         -e SGLANG_AUTOTUNE_TARGET_LMHEAD=1 \
@@ -224,11 +261,11 @@ target_models:
             python3 -c "import torch; f,t=torch.cuda.mem_get_info(0); print(f >> 20, t >> 20)"
           )
 
-          MAMBA_SLOTS=5
+          MAMBA_SLOTS=12
           MEM_FRACTION=0.835
           EST_POOL=$(python3 -c "import sys; f,t,s=map(float,sys.argv[1:]); print(int((f*t-15700-100-74.8125*(s+1)-12)*1024/34))" "$MEM_FRACTION" "$TOTAL" "$MAMBA_SLOTS")
 
-          CTX=251937
+          CTX=243712
 
           if [ "$CTX" -lt 8192 ]; then
             echo "Insufficient GPU memory for SGLang: estimated KV pool $EST_POOL tokens" >&2
@@ -256,19 +293,25 @@ target_models:
             --max-mamba-cache-size "$MAMBA_SLOTS"
             --disable-prefill-cuda-graph
             --chunked-prefill-size 2048
-            --max-running-requests 1
-            --cuda-graph-max-bs-decode 1
-            --cuda-graph-bs-decode 1
+            --max-running-requests 2
+            --cuda-graph-max-bs-decode 2
+            --cuda-graph-bs-decode 1 2
             --reasoning-parser qwen3
             --tool-call-parser qwen3_coder
             --speculative-algorithm EAGLE
-            --speculative-num-steps 3
+            --speculative-num-steps 4
             --speculative-eagle-topk 1
-            --speculative-num-draft-tokens 4
+            --speculative-num-draft-tokens 5
             --enable-linear-replayssm-spec
             --mamba-radix-cache-strategy extra_buffer_lazy
             --mamba-max-states-per-path 2
+            --radix-eviction-policy priority
             --sleep-on-idle
+            --enable-hierarchical-cache
+            --hicache-size 16
+            --hicache-mem-layout page_first
+            --hicache-io-backend kernel
+            --hicache-write-policy write_through
             --enable-metrics
             --enable-cache-report
             --host 0.0.0.0
@@ -293,15 +336,25 @@ target_models:
       out:
         - text
       tools: true
-      context: 251937
+      context: 243712
     # Template thinking controls (qwen3.8-upstream.jinja): enable_thinking
     # false prefills an empty <think></think> (true non-thinking); otherwise
     # reasoning_effort is low|medium|xhigh (default xhigh) - any other value
     # raises in the template. no-thinking is the magic-context historian's
     # variant (summarisation needs no reasoning).
+    # historian = no-thinking + request priority -1. With
+    # --radix-eviction-policy priority (and priority SCHEDULING left off, so
+    # an unset priority stays 0), SGLang evicts priority -1 prefix-cache
+    # entries before anything else: the magic-context historian's one-off
+    # prompts go first and the main session's cached prefix survives.
     opencode_variants:
       - id: no-thinking
         body:
+          chat_template_kwargs:
+            enable_thinking: false
+      - id: historian
+        body:
+          priority: -1
           chat_template_kwargs:
             enable_thinking: false
       - id: low
