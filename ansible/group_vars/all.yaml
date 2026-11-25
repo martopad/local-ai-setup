@@ -105,8 +105,16 @@ vllm_endpoints:
     # keys into every request body sent to this endpoint.
     #  - preserve_thinking: keep earlier assistant reasoning in the replayed conversation, so the
     #    prompt stays a stable prefix-cache key across turns.
+    #  - headerTimeout (a known provider setting, NOT merged into the body):
+    #    how long opencode waits for response headers. The default (300 s per
+    #    the opencode v2.4.1 source, review 2026-11-25) is shorter than a cold
+    #    pair load (~440 s), during which llama-swap holds the request
+    #    silently, so the first request after a TTL unload would time out and
+    #    be retried. 15 min covers a cold load plus queueing. Once headers
+    #    arrive the engine's 10 s keepalives keep the stream alive.
     settings:
       preserve_thinking: true
+      headerTimeout: 900000
     # Only the strix + 2-node backend models are served from the m5 pool; the
     # single-box gufo routes are no longer opencode endpoints (their removal
     # from the m5 router catalog lands in host_vars/m5ai01.yaml in the same
