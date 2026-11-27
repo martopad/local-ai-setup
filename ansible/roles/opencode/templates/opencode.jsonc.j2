@@ -76,7 +76,10 @@
           "limit": {
             "context": {{ spec.context }},
             "output": {{ spec.output }}
-          }{{ "," if spec.capabilities is defined or spec.variants is defined }}
+          }{{ "," if spec.body is defined or spec.capabilities is defined or spec.variants is defined }}
+{% if spec.body is defined %}
+          "body": {{ spec.body | to_json }}{{ "," if spec.capabilities is defined or spec.variants is defined }}
+{% endif %}
 {% if spec.capabilities is defined %}
           "capabilities": {{ spec.capabilities | to_json }}{{ "," if spec.variants is defined }}
 {% endif %}
