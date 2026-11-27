@@ -36,3 +36,59 @@
   tags:
     - config
     - opencode
+
+# opencode-pod: opencode in a rootless podman container that only sees the workspace
+# (files/sandbox/opencode-pod; opencode v2 has no sandbox of its own). Gated separately:
+# `opencode_sandbox_managed` (host_vars), so the launcher and image land only where wanted.
+- name: Ensure the opencode sandbox build directory exists
+  file:
+    path: "{{ ansible_user_dir }}/.local/share/opencode-pod/build"
+    state: directory
+    mode: '0755'
+  when: (opencode_sandbox_managed | default(false)) | bool
+  tags:
+    - opencode
+    - opencode_sandbox
+
+- name: Stage the opencode sandbox image definition
+  copy:
+    src: sandbox/Containerfile
+    dest: "{{ ansible_user_dir }}/.local/share/opencode-pod/build/Containerfile"
+    mode: '0644'
+  register: opencode_pod_containerfile
+  when: (opencode_sandbox_managed | default(false)) | bool
+  tags:
+    - opencode
+    - opencode_sandbox
+
+- name: Check for the opencode sandbox image
+  command: podman image exists localhost/opencode-sandbox:1
+  register: opencode_pod_image
+  changed_when: false
+  failed_when: false
+  when: (opencode_sandbox_managed | default(false)) | bool
+  tags:
+    - opencode
+    - opencode_sandbox
+
+- name: Build the opencode sandbox image (new or changed Containerfile)
+  command: >-
+    podman build -q -t localhost/opencode-sandbox:1
+    -f {{ ansible_user_dir }}/.local/share/opencode-pod/build/Containerfile
+    {{ ansible_user_dir }}/.local/share/opencode-pod/build
+  when:
+    - (opencode_sandbox_managed | default(false)) | bool
+    - opencode_pod_containerfile is changed or opencode_pod_image.rc != 0
+  tags:
+    - opencode
+    - opencode_sandbox
+
+- name: Install the opencode-pod launcher
+  copy:
+    src: sandbox/opencode-pod
+    dest: "{{ ansible_user_dir }}/.local/bin/opencode-pod"
+    mode: '0755'
+  when: (opencode_sandbox_managed | default(false)) | bool
+  tags:
+    - opencode
+    - opencode_sandbox

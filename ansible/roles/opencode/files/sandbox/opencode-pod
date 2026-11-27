@@ -1,0 +1,78 @@
+#!/bin/bash
+# opencode-pod: run opencode in a rootless podman container that only sees the workspace.
+#   opencode-pod                # TUI, sandboxed, in the current repo
+#   opencode-pod run "task"     # unattended run, sandboxed
+# opencode v2.4.1 does not sandbox the agent (SECURITY.md: permissions are "a UX feature";
+# "run OpenCode inside a Docker container or VM"), and its shell tool runs in opencode's own
+# background service, so the whole opencode (client + service) runs in here.
+#
+# Inside: the workspace (git top level of $PWD, or $PWD) read-write at its host path; the
+# image's system read-only; $HOME is the SANDBOX's own persistent home
+# (~/.local/share/opencode-pod/home: opencode's sessions, plugin storage such as magic-context,
+# pip --user, caches), never the real one, plus read-only: opencode's install and config
+# (without service.json) and ~/.gitconfig. Host sessions, auth.json and keys never enter.
+# No capabilities, no new privileges, own network namespace: the internet and LAN (the m5 pair)
+# are reachable, the host's loopback is not, except port 8000 (the local model provider).
+#   OPENCODE_POD_PORTS="8000,8001"   host loopback ports to forward (default 8000)
+#   OPENCODE_POD_NET=none            no network at all (only useful with --shell: opencode
+#                                    itself needs the network to reach its model)
+#   OPENCODE_POD_IMAGE=...           image (default localhost/opencode-sandbox:1)
+#   opencode-pod --shell [-c CMD]    a bash in the same sandbox, to look around
+# For harnesses: OPENCODE_POD_STATE=dir (a fresh sandbox home per run), OPENCODE_POD_MOUNT_AS=path
+# (the workspace appears at this path instead of its host path), OPENCODE_POD_NAME=name (container
+# name, e.g. to `podman rm -f` it after a timeout), OPENCODE_CONFIG_CONTENT is passed through, and a
+# leading `opencode` argument is dropped (so `opencode-pod opencode run ...` works as a prefix).
+# OPENCODE_POD_RULES=dir: AGENTS.md and tool-use-rules.md come from dir instead of the real
+# ~/.config/opencode (rule-variant experiments; both files must exist there, empty is allowed).
+set -euo pipefail
+IMAGE="${OPENCODE_POD_IMAGE:-localhost/opencode-sandbox:1}"
+[ "${1:-}" = "opencode" ] && shift
+H="$HOME"
+OC_NODE="$H/.local/lib64/node_modules"
+OC_BIN="$OC_NODE/@opencode/cli/bin/opencode.exe"
+STATE="${OPENCODE_POD_STATE:-$H/.local/share/opencode-pod}"
+
+here=$(pwd -P)
+ws=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || echo "$here")
+case "$ws" in "$H"|/|/home|/tmp) echo "opencode-pod: refusing to use $ws as the workspace" >&2; exit 2 ;; esac
+SHOME="$STATE/home"
+mkdir -p "$SHOME/.local/share" "$SHOME/.local/state" "$SHOME/.cache" "$SHOME/.config/opencode"
+
+args=(--rm --init --name "${OPENCODE_POD_NAME:-opencode-pod-$$}" --userns=keep-id --cap-drop=all
+      --security-opt=no-new-privileges --read-only --pids-limit=4096
+      --tmpfs /tmp:rw,exec --tmpfs /var/tmp:rw -v "$SHOME:$H"
+      -e HOME="$H" -e USER="$(id -un)" -e LANG=C.UTF-8 -e TERM="${TERM:-xterm-256color}"
+      -e COLORTERM="${COLORTERM:-}" -e OPENCODE_POD=1
+      -v "$OC_NODE:$OC_NODE:ro")
+for f in "$H"/.config/opencode/*; do
+  b=$(basename "$f")
+  case "$b" in service.json) continue ;; esac   # the host service's credentials
+  if [ -n "${OPENCODE_POD_RULES:-}" ] && { [ "$b" = AGENTS.md ] || [ "$b" = tool-use-rules.md ]; }; then
+    [ -f "$OPENCODE_POD_RULES/$b" ] || { echo "opencode-pod: $OPENCODE_POD_RULES/$b missing" >&2; exit 2; }
+    args+=(-v "$(realpath "$OPENCODE_POD_RULES/$b"):$f:ro"); continue
+  fi
+  args+=(-v "$f:$f:ro")
+done
+[ -d "$H/.opencode" ] && args+=(-v "$H/.opencode:$H/.opencode:ro")
+[ -f "$H/.gitconfig" ] && args+=(-v "$H/.gitconfig:$H/.gitconfig:ro")
+dest="${OPENCODE_POD_MOUNT_AS:-$ws}"
+wd="$dest${here#"$ws"}"
+args+=(-v "$ws:$dest" -w "$wd" -e PWD="$wd")
+[ -n "${OPENCODE_CONFIG_CONTENT:-}" ] && args+=(-e OPENCODE_CONFIG_CONTENT)
+# a git worktree's common dir lives outside the worktree
+common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+if [ -n "$common" ] && [ "${common#"$ws"/}" = "$common" ]; then args+=(-v "$common:$common"); fi
+
+if [ "${OPENCODE_POD_NET:-}" = "none" ]; then
+  args+=(--network none)
+else
+  # pasta options are one comma list after "pasta:" (-T,8000,-T,8001)
+  IFS=, read -ra ports <<< "${OPENCODE_POD_PORTS:-8000}"
+  opts=""; for p in "${ports[@]}"; do opts+="${opts:+,}-T,$p"; done
+  net="pasta:$opts"
+  args+=(--network "$net")
+fi
+# stdin stays attached (-i): with it closed, opencode v2 shuts down at once (SIGTERM)
+args+=(-i); [ -t 0 ] && [ -t 1 ] && args+=(-t)
+if [ "${1:-}" = "--shell" ]; then shift; exec podman run "${args[@]}" "$IMAGE" /bin/bash "$@"; fi
+exec podman run "${args[@]}" "$IMAGE" "$OC_BIN" "$@"
