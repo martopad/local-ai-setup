@@ -1,0 +1,32 @@
+#!/bin/bash
+# M3.1-Flash TP2 rank1 ({{ inventory_hostname | default('m5ai02') }}) on the strix pool. start / stop / status.
+# Image: {{ strix_mm31_image }} (build: /home/prod/strix-img-mm31)
+# Weights: {{ strix_mm31_model_dir }} (EXL3 3.06bpw + dspark draft)
+set -e
+case "$1" in
+  start)
+    podman rm -f {{ strix_mm31_container_rank1 }} 2>/dev/null || true
+    nohup podman run --rm --init --net=host \
+      --device /dev/tbstream0 --device /dev/tbstream1 --device /dev/tbstream2 --device /dev/tbstream3 \
+      --device /dev/kfd --device /dev/dri/renderD128 \
+      -v /run/usb4stream-layout.json:/run/usb4stream-layout.json:ro \
+      --name {{ strix_mm31_container_rank1 }} \
+      -v {{ strix_mm31_model_dir }}:/models:ro \
+      -e STRIX_MM_PF_MSA_FLASH={{ strix_mm31_pf_msa_flash }} \
+      -e STRIX_MM_SERVE_PREFIX={{ strix_mm31_serve_prefix }} \
+      -e STRIX_MM_SERVE_CONVERSATION={{ strix_mm31_serve_conversation }} \
+      {{ strix_mm31_image }} \
+      {{ strix_mm31_bin_serve }} /models --rank 1 --transport usb4-auto \
+      --dspark-mode {{ strix_mm31_dspark_mode }} --capacity {{ strix_mm31_capacity }} --slots {{ strix_mm31_slots }} \
+      > {{ strix_mm31_rank1_log }} 2>&1 &
+    echo "rank1 started"
+    ;;
+  stop)
+    podman rm -f {{ strix_mm31_container_rank1 }} 2>/dev/null || true
+    echo "rank1 stopped"
+    ;;
+  status)
+    podman ps --filter name={{ strix_mm31_container_rank1 }} --format "{% raw %}{{.Names}}: {{.Status}}{% endraw %}"
+    tail -3 {{ strix_mm31_rank1_log }} 2>/dev/null
+    ;;
+esac

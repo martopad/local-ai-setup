@@ -1,0 +1,133 @@
+# Strix MiniMax M3.1-Flash pair engine wiring (gate: strix_mm31_managed).
+#
+# Formalizes the out-of-band M3.1 bring-up (2026-11-15) into the repo,
+# mirroring the strix_glm5 role: the launcher scripts the llama-swap
+# catalog's mm31 cmd_override references (/home/prod/mm31-swap.sh on the
+# rank0 host, /home/prod/strix-mm31-rank1.sh on the rank1 host), the
+# shared /dev/tbstream udev perms rule, and the GRUB_DEFAULT pin that
+# keeps the pool on the strix-qualified lab kernel.
+#
+# M3.1 specifics vs GLM:
+#   * the serve CLI is fixed (strix-minimax-serve MODEL_DIR --rank R
+#     --transport T; HTTP bound to 127.0.0.1:8080 by the engine, no
+#     --host/--port), so the catalog proxies that loopback address
+#     directly; the PORT arg the orchestrator accepts is unused by serve.
+#   * rank0 runs the SERVE binary (HTTP + orchestrator); rank1 runs the
+#     RANK binary (detached worker) — GLM runs serve on both sides.
+#   * weights are the EXL3 3.06bpw build (+ DSpark draft) fetched at the
+#     pinned revision (files/fetch_models.py).
+
+# Gate off = role is inert (both layers).
+strix_mm31_managed: false
+
+# Which side of the pair this host is: rank0 (orchestrator + HTTP) or
+# rank1 (detached worker).
+strix_mm31_pair_role: none
+
+# The M3.1 pair needs the strix-qualified lab kernel for the USB4
+# STREAM transport (the plain 7.3.4-gentoo-dist kernel boots "invalid
+# hop" spam and tbstream ring allocation fails ENOMEM). Same kernel as
+# the GLM pair — keep this pin in lockstep with strix_glm5_grub_default.
+strix_mm31_release: "7.3.0-rc5-strix-gpu-bosgame-20261111c"
+strix_mm31_grub_default: "Advanced options for Gentoo GNU/Linux>Gentoo GNU/Linux, with Linux 7.3.0-rc5-strix-gpu-bosgame-20261111c"
+
+# Engine image + in-container binaries (built out-of-band on each box
+# from the Dockerfile vendored in this role's files/docker/; the image
+# is not built by the role).
+#
+# 2026-11-17/18: engine synced da51daa0 -> 7486c5d0 (upstream tip, 3 commits:
+# #725 row-group MSA flash prefill opt-in, #754 serving-policy inspection,
+# #755 CUDA-GDN RTX). Rebuilt as :gfx1151-upstream (image 75d3b0b4aa0a,
+# loaded into both boxes' stores) — measured +15-20% prefill/TTFT at 8K/32K
+# vs the live :gfx1151 (416.2/365.9 tok/s controls; 479.9/438.0 with the
+# MSA flash flag), numerics smoke "91" passed on the bf16 WMMA path.
+# The old :gfx1151 tag (9ede8db engine) is kept as the rollback target.
+#
+# 2026-11-18: the lane moved to :gfx1151-mmtc = the :gfx1151-upstream engine
+# PLUS the MiniMax M3.1 tool-call parser (parse_minimax_m31_output), so the
+# serve emits STRUCTURED OpenAI message.tool_calls (the mm31 agent lane:
+# opencode can drive it as a tool-calling agent instead of leaking the native
+# MiniMax tool-call markers raw into content). :gfx1151-upstream stays as the
+# pre-parser rollback target.
+strix_mm31_image: "localhost/strix-mm31:gfx1151-mmtc"
+strix_mm31_bin_serve: "/build/strix-engine-lab/build/strix-minimax-serve"
+# The pair runs the SERVE binary on BOTH ranks (like GLM): the first
+# control exchange's trailer check compares the plan constants, and
+# strix-minimax-serve (MMS1) and strix-minimax-rank (MME1) use different
+# ones, so a serve/rank mix rejects the peer at startup. The rank binary
+# is the bench/direct-rank form (OUT_DIR CLI) and is not part of the pair.
+#
+# The 7486c5d0 tree boots the DSpark drafter in AUTO mode by default; the
+# 2026-11-17 256-token decode A/B judged the drafter net-negative on this
+# 2-box topology (draft+verify transport tax; -1 to -12% vs off), so the
+# production launcher pins it off. MECHANISM NOTE: the CLI --dspark-mode
+# flag does not reach the serve policy in this tree (Shared::Policy
+# defaults to 'automatic' and only POST /admin/sched mutates it — verified
+# in engine source 7486c5d0: minimax_lead.hpp:67 + session_service.cpp:178),
+# so the launcher starts rank0 with --admin and pins the policy via an
+# admin POST the moment the listener is up (quiescent just-launched pair).
+strix_mm31_dspark_mode: "off"
+# Opt-in row-group MSA prefill flash (upstream #725, STRIX_MM_PF_MSA_FLASH):
+# unmeasured headroom at the da51daa0 pin, measured +15-20% prefill/TTFT at
+# the 7486c5d0 image (8K: 479.9 vs 436.7 default vs 416.2 old; 32K: 438.0 vs
+# 406.2 vs 365.9 tok/s, cold first request, 2026-11-17/18). Pinned on.
+strix_mm31_pf_msa_flash: "3"
+# 1-in-flight default: both launchers pass --slots 1 (single-request
+# admission; the pool's single-user setup). Measured 2026-11-18 under
+# the 124.44 GiB GTT, dspark off: max deployable --capacity at
+# --slots 1 = 447936 (447936 admitted, 449408 rejected on GTT
+# "workspace: out of memory"; device 120.3 GiB at the ceiling, ~4 GiB
+# GTT headroom). The ceiling is slot- and MSA_FLASH-independent:
+# 447936 is admitted with STRIX_MM_PF_MSA_FLASH both on and off.
+#
+# Production --capacity: 204800 (200K). The agent lane runs 2-in-flight
+# (--slots 2, below) so the conversation prefix cache is ON by default; the
+# per-slot KV arena scales with --capacity, and slots=2 OOMs the serve's
+# min(MemAvailable,GTT) budget above ~208896 on the 124.44 GiB clamped GTT
+# (447936/393216/327680/262144/229376 all rejected with "strix-serve: malloc:
+# out of memory" at serve startup; 208896 admits, 204800 chosen for headroom).
+# Trade-off vs the old 1-in-flight 447936 ceiling: 200K context is ample for
+# the opencode agent loop. The desktop opencode m5 provider's mm31 context
+# was aligned to 204800 (all.yaml). Revert to the engine 8256 default by
+# deleting this key.
+strix_mm31_capacity: 204800
+#
+# 2-in-flight: the conversation prefix cache (cross-turn KV reuse, ON by
+# default) requires cli.slots >= 2 ("at least two slots required" gate).
+# Templated into both rank launchers as --slots {{ strix_mm31_slots }}.
+strix_mm31_slots: 2
+# Cross-turn prefix cache, ON by default. Two envs, both on both ranks
+# (2-rank peer vote): STRIX_MM_SERVE_PREFIX (chunk-aligned prefix reuse)
+# + STRIX_MM_SERVE_CONVERSATION (parks the conversation so turn>=2 reuses
+# the cached prefix — this is the one that produces cached_tokens>0;
+# prefix alone only gives chunk-aligned reuse, cached_tokens=0). Verified
+# live 2026-11-18: turn2 cached_tokens=185, turn3=210, prefill 864->244ms.
+strix_mm31_serve_prefix: "1"
+strix_mm31_serve_conversation: "1"
+#
+# Model: MiniMax-M3.1-Flash EXL3 (3.06bpw + DSpark draft), host-side
+# weights dir (byte-verified against the pinned SHA256SUMS at fetch).
+strix_mm31_model_id: "mm31"
+strix_mm31_model_dir: "/home/prod/models/mm31-exl3/minimax"
+
+# Serve binds this address by engine design; the catalog's proxy target.
+strix_mm31_http_bind: "127.0.0.1:8080"
+
+# The orchestrator sleeps this long after starting rank1, before
+# rank0's hello handshake (the rank1 weight load is ~47 s).
+strix_mm31_rank1_load_wait_s: 60
+
+# Container names (rank0 also feeds the llama-swap service unit's
+# ExecStopPost safety net via the catalog's container_name).
+strix_mm31_container_rank0: "strix-mm31-rank0"
+strix_mm31_container_rank1: "strix-mm31-rank1"
+
+# rank0 -> rank1 orchestration (only the rank0 host uses these):
+# prod-SSH with a key-only credential (the key file itself is
+# out-of-band; only its path is managed here).
+strix_mm31_peer_host: "192.0.2.64"
+strix_mm31_peer_user: "prod"
+strix_mm31_peer_ssh_key: "/home/prod/.ssh/id_ed25519_m5ai02"
+strix_mm31_peer_launcher: "/home/prod/strix-mm31-rank1.sh"
+# rank1 log (the detached nohup target + status tail).
+strix_mm31_rank1_log: "/home/prod/strix-mm31-rank1.log"

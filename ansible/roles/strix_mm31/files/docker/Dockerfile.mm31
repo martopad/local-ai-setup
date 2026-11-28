@@ -1,0 +1,61 @@
+# strix-mm31: MiniMax M3.1 Flash pair engine (rank + serve) on the M5 pool.
+#
+# Same flow as /home/prod/strix-img (GLM): FROM the pool's gufo-tp2 image
+# (ROCm 10.1 SDK toolchain layer), vendor the engine tree, build trellis RC7,
+# build the MINIMAX family. GLM production image is left untouched.
+#
+# Revisions:
+#   engine  hyukudan/strix-halo-engine-lab @ 9ede8db (pool main, 2026-11-12;
+#           M3.1 module PR #59 + production default set in tree)
+#   trellis hyukudan/strix-trellis         @ 9230a97 (RC7, same pin as GLM build)
+#
+# Runtime (per rank, on the strix kernel with /dev/tbstream0-3 present):
+#   podman run --net=host --device /dev/kfd --device /dev/dri/renderD128 \
+#     --device /dev/tbstream0 ... --device /dev/tbstream3 \
+#     -v /home/prod/models/mm31-exl3/minimax:/models:ro localhost/strix-mm31:gfx1151 \
+#     /build/strix-engine-lab/build/strix-minimax-rank /models 0 usb4-auto /run/out
+
+FROM localhost/gufo-tp2:gfx1151
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# --- engine: vendored commit-pinned tree (upstream main 9ede8db, M3.1 in tree) ---
+COPY engine-lab/ /build/strix-engine-lab/
+RUN echo "STRIX-REVS engine=9ede8db (main, M3.1 PR#59 in tree) trellis=9230a97 (RC7)"
+
+# --- trellis HIP runtime: layout the engine expects (include/ + build-qualification-v03/) ---
+RUN git clone https://github.com/hyukudan/strix-trellis.git /build/strix-trellis && \
+    cd /build/strix-trellis && \
+    git checkout --quiet 9230a97 && \
+    SDK=/opt/python/lib/python3.14/site-packages/_rocm_sdk_devel && \
+    cmake -S /build/strix-trellis -B /build/strix-trellis/build-qualification-v03 -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DSTRIX_TRELLIS_ENABLE_HIP=ON \
+      -DSTRIX_TRELLIS_ENABLE_EXPERIMENTAL_TP=ON \
+      -DCMAKE_HIP_COMPILER="$SDK/lib/llvm/bin/amdclang++" \
+      -DCMAKE_HIP_COMPILER_ROCM_ROOT="$SDK" \
+      -DCMAKE_PREFIX_PATH="$SDK" \
+      -DCMAKE_HIP_ARCHITECTURES=gfx1151 && \
+    cmake --build /build/strix-trellis/build-qualification-v03 --parallel "$(nproc)" && \
+    ls -la /build/strix-trellis/build-qualification-v03/libstrix_trellis.a
+
+# --- engine: MINIMAX family against the trellis tree ---
+RUN SDK=/opt/python/lib/python3.14/site-packages/_rocm_sdk_devel && \
+    cmake -S /build/strix-engine-lab -B /build/strix-engine-lab/build -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_HIP_COMPILER="$SDK/lib/llvm/bin/amdclang++" \
+      -DCMAKE_HIP_ARCHITECTURES=gfx1151 \
+      -DCMAKE_PREFIX_PATH="$SDK" \
+      -DSTRIX_ENABLE_HIP_RUNTIME=ON \
+      -DSTRIX_USE_OPENSSL_SHA256=ON \
+      -DSTRIX_FAMILY_MINIMAX=ON \
+      -DSTRIX_MINIMAX_TRELLIS_DIR=/build/strix-trellis && \
+    cmake --build /build/strix-engine-lab/build --parallel "$(nproc)" \
+      --target strix-minimax-rank strix-minimax-serve && \
+    ls -la /build/strix-engine-lab/build/strix-minimax-rank \
+           /build/strix-engine-lab/build/strix-minimax-serve && \
+    /build/strix-engine-lab/build/strix-minimax-rank --help 2>&1 | head -5 && \
+    echo STRIX-MINIMAX-BUILD-OK
+
+WORKDIR /build/strix-engine-lab
+CMD ["/bin/bash"]

@@ -1,0 +1,93 @@
+#!/bin/bash
+# llama-swap launcher, containerized M3.1-Flash pair ({{ strix_mm31_image }} on
+# this box + {{ strix_mm31_peer_host }}, USB4 STREAM transport, /dev/tbstream0-3).
+# Rendered into /home/prod/mm31-swap.sh on the rank0 host (strix_mm31 role);
+# invoked by llama-swap as prod.
+#
+#   run PORT : stop stale pair, start rank1 on {{ strix_mm31_peer_host }} (prod podman over SSH),
+#              exec rank0 in foreground on this box (prod podman)
+#   stop     : stop both ranks (llama-swap cmdStop)
+#   status   : show both
+#
+# M3.1 serve CLI is fixed: strix-minimax-serve MODEL_DIR --rank R --transport T
+# (plus --dspark-mode, engine 7486c5d0+); HTTP is bound to {{ strix_mm31_http_bind }} by
+# the engine (no --host/--port flags), so the router proxy targets that address
+# directly (the PORT argument is accepted for the llama-swap contract but
+# unused by serve). The MSA prefill flash path is enabled in-container via
+# the STRIX_MM_PF_MSA_FLASH env (see role defaults for the measurement).
+#
+# rank0 runs foreground with --rm --init so llama-swap's SIGTERM/cmdStop
+# semantics stay clean (same contract as glm5-swap.sh).
+#
+# PREREQ: both boxes must boot the strix-qualified kernel
+# ({{ strix_mm31_release }}) or tbstream ring allocation fails
+# ENOMEM (the plain 7.3.4-gentoo-dist kernel boots "invalid hop" spam).
+set -euo pipefail
+exec > >(tee -a "$HOME/mm31-swap.log") 2>&1
+echo "=== mm31-swap $(date '+%F %T') args: $*"
+
+SSH_M502="ssh -i {{ strix_mm31_peer_ssh_key }} -o BatchMode=yes -o ConnectTimeout=5 {{ strix_mm31_peer_user }}@{{ strix_mm31_peer_host }}"
+RANK1() { $SSH_M502 "{{ strix_mm31_peer_launcher }} $1"; }
+
+MID="{{ strix_mm31_model_id }}"
+IMAGE="{{ strix_mm31_image }}"
+BIN="{{ strix_mm31_bin_serve }}"
+COMMON="--device /dev/tbstream0 --device /dev/tbstream1 --device /dev/tbstream2 --device /dev/tbstream3 --device /dev/kfd --device /dev/dri/renderD128 -v /run/usb4stream-layout.json:/run/usb4stream-layout.json:ro -v {{ strix_mm31_model_dir }}:/models:ro"
+
+stop_all() {
+  echo "mm31-swap: stopping both ranks"
+  podman stop -t 30 --ignore {{ strix_mm31_container_rank0 }} 2>/dev/null || true
+  RANK1 stop 2>/dev/null || true
+  for _ in $(seq 1 60); do
+    if ! pgrep -x strix-minimax-serve >/dev/null 2>&1 \
+       && ! $SSH_M502 "pgrep -x strix-minimax-serve >/dev/null" 2>/dev/null; then
+      break
+    fi
+    sleep 1
+  done
+}
+
+case "${1:-run}" in
+  run)
+    PORT="${2:?usage: mm31-swap.sh run PORT}"
+    stop_all
+    RANK1 start
+    sleep {{ strix_mm31_rank1_load_wait_s }}   # rank1 model load (~47 s); rank0's hello handshake waits for the peer
+    # DSpark policy pin: in the 7486c5d0 tree the CLI --dspark-mode flag does
+    # not reach the serve policy (shared.policy defaults to 'automatic'; only
+    # POST /admin/sched mutates it — the engine's documented mechanism). The
+    # pair therefore boots 'auto'; the moment rank0's listener is up (its
+    # READY line) we pin the policy via the admin endpoint on the quiescent
+    # just-launched pair. The CLI flag is kept (it feeds the engine-default
+    # dump and is the documented knob for the bench/rank form).
+    nohup bash -c '
+      for _ in $(seq 1 240); do
+        if curl -s -o /dev/null "http://{{ strix_mm31_http_bind }}/admin/sched" 2>/dev/null; then break; fi
+        sleep 2
+      done
+      if curl -s -X POST -H "Content-Type: application/json" \
+           -d "{\"dspark_mode\":\"{{ strix_mm31_dspark_mode }}\"}" \
+           "http://{{ strix_mm31_http_bind }}/admin/sched" >> "$HOME/mm31-swap.log" 2>&1; then
+        echo "mm31-swap: dspark policy pinned {{ strix_mm31_dspark_mode }} via /admin/sched" >> "$HOME/mm31-swap.log"
+      else
+        echo "mm31-swap: WARN dspark pin via /admin/sched failed" >> "$HOME/mm31-swap.log"
+      fi
+    ' >/dev/null 2>&1 &
+    exec podman run --rm --init --net=host $COMMON \
+      -e STRIX_MM_PF_MSA_FLASH={{ strix_mm31_pf_msa_flash }} \
+      -e STRIX_MM_SERVE_PREFIX={{ strix_mm31_serve_prefix }} \
+      -e STRIX_MM_SERVE_CONVERSATION={{ strix_mm31_serve_conversation }} \
+      --name {{ strix_mm31_container_rank0 }} \
+      "$IMAGE" "$BIN" /models --rank 0 --transport usb4-auto \
+      --dspark-mode {{ strix_mm31_dspark_mode }} --admin --capacity {{ strix_mm31_capacity }} --slots {{ strix_mm31_slots }} \
+      </dev/null
+    ;;
+  stop)
+    stop_all
+    echo "mm31-swap: pair stopped"
+    ;;
+  status)
+    podman ps -a --filter name={{ strix_mm31_container_rank0 }} --format "{% raw %}{{.Names}}: {{.Status}}{% endraw %}"
+    RANK1 status
+    ;;
+esac
