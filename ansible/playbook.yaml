@@ -44,6 +44,12 @@
     # DS41 loop guard (ds41_guard role): up BEFORE llama_swap renders the
     # DS41 entry that proxies to it.
     - ds41_guard
+    # M3.1-Flash pair engine wiring (strix_mm31 role): the prod layer
+    # lands the launcher scripts BEFORE llama_swap renders the catalog,
+    # so the mm31 entry's cmd_override never points at a missing
+    # script. Root layer (udev perms +
+    # GRUB pin) runs on the root-gated play below.
+    - strix_mm31
     - llama_swap
     - role: opencode
       tags: [opencode]
@@ -86,18 +92,19 @@
   roles:
     - strix_kernel_policy
 
-# Root-gated play: DS41 engine wiring (strix_ds41 role, root layer). Owns the machine-side files the pair needs
-# across reboots: the /dev/tbstream udev perms rule (/etc/udev/rules.d/, 0660:prod so the prod containers open the
-# stream devices) and the GRUB_DEFAULT pin to the lab kernel (/etc/default/grub + grub-mkconfig handler). The
-# role's prod layer (the launcher scripts) runs on the routine play 1 with a prod connection - the connection-user
-# split keeps file ownership from drifting.
-# Invocation (root connection; the gate comes from the hosts' host_vars, so the CLI only carries the connection
+# Root-gated play: Strix engine wiring (strix_ds41 + strix_mm31 roles, root layer). Owns the machine-side files the pair
+# engines need across reboots: the /dev/tbstream udev perms rule (/etc/udev/rules.d/, 0660:prod so the prod containers
+# open the stream devices) and the GRUB_DEFAULT pin to the lab kernel (/etc/default/grub + grub-mkconfig handler; both
+# pins are the same strix kernel, one kernel serves both pairs). Each role's prod layer (the launcher scripts) runs on
+# the routine play 1 with a prod connection - the connection-user split keeps file ownership from drifting.
+# Invocation (root connection; the gates come from the hosts' host_vars, so the CLI only carries the connection
 # vars):
 #   ansible-playbook -i ../../site-config/inventory.yaml playbook.yaml \
 #     -l m5ai01,m5ai02 -e ansible_user=root \
 #     -e ansible_private_key_file=$ROOT_KEY
-- name: DS41 engine wiring (root)
+- name: Strix engine wiring (root)
   hosts: vllm
   become: false
   roles:
     - strix_ds41
+    - strix_mm31
