@@ -107,8 +107,20 @@
     - opencode_quirk_guard
 
 # opencode-pod: opencode in a rootless podman container that only sees the workspace
-# (files/sandbox/opencode-pod; opencode v2 has no sandbox of its own). Gated separately:
-# `opencode_sandbox_managed` (host_vars), so the launcher and image land only where wanted.
+# (github.com/martopad/opencode-pod, fetched at opencode_pod_version; opencode v2 has no sandbox of its own).
+# Gated separately: `opencode_sandbox_managed` (host_vars), so the launcher and image land only where wanted.
+- name: Fetch opencode-pod at the pinned version
+  git:
+    repo: "{{ opencode_pod_repo }}"
+    dest: "{{ ansible_user_dir }}/.cache/opencode-pod"
+    version: "{{ opencode_pod_version }}"
+    depth: 1
+    force: true
+  when: (opencode_sandbox_managed | default(false)) | bool
+  tags:
+    - opencode
+    - opencode_sandbox
+
 - name: Ensure the opencode sandbox build directory exists
   file:
     path: "{{ ansible_user_dir }}/.local/share/opencode-pod/build"
@@ -121,8 +133,9 @@
 
 - name: Stage the opencode sandbox image definition
   copy:
-    src: sandbox/Containerfile
+    src: "{{ ansible_user_dir }}/.cache/opencode-pod/Containerfile"
     dest: "{{ ansible_user_dir }}/.local/share/opencode-pod/build/Containerfile"
+    remote_src: true
     mode: '0644'
   register: opencode_pod_containerfile
   when: (opencode_sandbox_managed | default(false)) | bool
@@ -154,8 +167,9 @@
 
 - name: Install the opencode-pod launcher
   copy:
-    src: sandbox/opencode-pod
+    src: "{{ ansible_user_dir }}/.cache/opencode-pod/opencode-pod"
     dest: "{{ ansible_user_dir }}/.local/bin/opencode-pod"
+    remote_src: true
     mode: '0755'
   when: (opencode_sandbox_managed | default(false)) | bool
   tags:

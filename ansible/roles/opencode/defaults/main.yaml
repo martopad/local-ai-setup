@@ -19,3 +19,8 @@ opencode_quirk_guard_config: {}
 # restart the background service (`opencode service restart`) when opencode, the plugin or its config changed:
 # plugins load in that service. A TUI session attached at that moment is interrupted.
 opencode_restart_on_change: true
+
+# opencode-pod (github.com/martopad/opencode-pod): a rootless podman sandbox for unattended opencode runs.
+# Installed from the pinned tag when opencode_sandbox_managed is true (host_vars).
+opencode_pod_repo: "https://github.com/martopad/opencode-pod.git"
+opencode_pod_version: "v0.1.0"
