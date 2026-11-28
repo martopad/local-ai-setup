@@ -12,7 +12,7 @@ opencode_install_prefix: "{{ ansible_user_dir }}/.local"
 # Gated per host (host_vars: true only on the box that runs the opencode client).
 opencode_quirk_guard_managed: false
 opencode_quirk_guard_repo: "https://github.com/martopad/opencode-quirk-guard.git"
-opencode_quirk_guard_version: "v0.1.1"
+opencode_quirk_guard_version: "v0.2.0"
 # merged over the plugin's DEFAULTS; {} = the plugin's defaults; {"enabled": false} switches it off
 opencode_quirk_guard_config: {}
 
