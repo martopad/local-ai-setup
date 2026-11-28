@@ -9,6 +9,21 @@ Target host: Gentoo with systemd, single RTX 5090 (32GB, Blackwell sm_120).
 > m5ai01 + m5ai02) — see `docs/tp2-pooling.md` and the `gufo_tp2` /
 > `usb4_rdma` roles in `ansible/`.
 
+## Model support
+
+| Model | Status | Where |
+|---|---|---|
+| Qwen3.8 27B on the desktop GPU (SGLang with MTP) | supported | `ansible/group_vars/all.yaml`, `host_vars/localhost.yaml` |
+| DeepSeek V4.1 Flash (DS41) pair | experimental | branch `experimental/ds41` |
+| MiniMax M3.1 Flash (MM31) pair | experimental | branch `experimental/mm31` |
+
+The experimental branches are built on `main` and are not maintained to the same standard; `docs/experimental-ds41.md`
+and `docs/experimental-mm31.md` on them say what each contains.
+
+Companion repositories (each with its own tests and releases): `opencode-quirk-guard` (an opencode plugin with
+workarounds for Qwen), `ds41-guard` (the DS41 loop guard) and `opencode-pod` (the rootless podman sandbox for
+unattended opencode runs). The ansible roles fetch them at pinned tags.
+
 - **llama-swap** (`llama-swap/`) — request-driven switching. opencode's `model`
   field selects the backend and llama-swap starts it. Use this day to day.
 
