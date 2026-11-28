@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "name": "minimax_m3",
+  "version": "0.1.0",
+  "api_version": ">= 0.2.0",
+  "entry": "minimax_m3_register",
+  "registration_target": "gufo_minimax_m3",
+  "depends": [],
+  "platforms": [
+    "linux",
+    "windows"
+  ],
+  "providers": [
+    {
+      "id": "minimax3",
+      "capability": "text_generation",
+      "keys": [
+        "gguf:minimax-m3"
+      ],
+      "model_ids": [
+        "minimax3"
+      ],
+      "speculative": [
+        "dflash2"
+      ],
+      "target": "gufo_minimax_m3_hip",
+      "entry": "minimax_m3_provider_register",
+      "serving": {
+        "draft_options": {
+          "dflash2": "--dflash-model"
+        }
+      }
+    }
+  ],
+  "options": [
+    {
+      "name": "--dflash-model",
+      "type": "path",
+      "commands": [
+        "serve",
+        "bench",
+        "prompt"
+      ],
+      "providers": [
+        "minimax3"
+      ],
+      "help": "DFlash draft model path for speculative decoding"
+    }
+  ],
+  "targets": {
+    "gufo_minimax_m3": {
+      "requires": []
+    },
+    "gufo_minimax_m3_hip": {
+      "requires": [
+        "hip"
+      ]
+    }
+  },
+  "production_paths": {
+    "include": [
+      "**/*.cpp",
+      "**/*.h",
+      "**/*.hpp",
+      "**/*.hip",
+      "extension.*"
+    ],
+    "exclude": [
+      "tests/",
+      "functional/",
+      "tools/",
+      "fixtures/"
+    ]
+  },
+  "docs": {
+    "title": "MiniMax M3.1",
+    "inputs": "UD-Q3_K_XL GGUF; text; v0 skeleton (probe + inventory only)",
+    "guide": "docs/models/minimax-m3.md"
+  },
+  "tests": [
+    {
+      "target": "minimax_m3_probe_test",
+      "ctest": "minimax_m3\\.probe",
+      "check_pr": true,
+      "windows_build": true
+    }
+  ],
+  "test_labels": [
+    "minimax3"
+  ]
+}
