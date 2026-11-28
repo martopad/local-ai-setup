@@ -1,0 +1,4 @@
+---
+- name: Restart the opencode background service
+  command: "{{ opencode_install_prefix }}/lib64/node_modules/@opencode/cli/bin/opencode.exe service restart"
+  when: opencode_restart_on_change | bool

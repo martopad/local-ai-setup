@@ -24,6 +24,8 @@
 # leading `opencode` argument is dropped (so `opencode-pod opencode run ...` works as a prefix).
 # OPENCODE_POD_RULES=dir: AGENTS.md and tool-use-rules.md come from dir instead of the real
 # ~/.config/opencode (rule-variant experiments; both files must exist there, empty is allowed).
+# OPENCODE_POD_SKIP=name,...: entries of ~/.config/opencode not to mount, e.g. "plugins,quirk-guard.json" for a run
+# without the deployed plugin, or with another version placed in the sandbox home's own ~/.config/opencode.
 set -euo pipefail
 IMAGE="${OPENCODE_POD_IMAGE:-localhost/opencode-sandbox:1}"
 [ "${1:-}" = "opencode" ] && shift
@@ -47,6 +49,7 @@ args=(--rm --init --name "${OPENCODE_POD_NAME:-opencode-pod-$$}" --userns=keep-i
 for f in "$H"/.config/opencode/*; do
   b=$(basename "$f")
   case "$b" in service.json) continue ;; esac   # the host service's credentials
+  case ",${OPENCODE_POD_SKIP:-}," in *",$b,"*) continue ;; esac
   if [ -n "${OPENCODE_POD_RULES:-}" ] && { [ "$b" = AGENTS.md ] || [ "$b" = tool-use-rules.md ]; }; then
     [ -f "$OPENCODE_POD_RULES/$b" ] || { echo "opencode-pod: $OPENCODE_POD_RULES/$b missing" >&2; exit 2; }
     args+=(-v "$(realpath "$OPENCODE_POD_RULES/$b"):$f:ro"); continue

@@ -37,6 +37,75 @@
     - config
     - opencode
 
+# opencode itself at the pinned version (defaults: opencode_version). Installed with npm under ~/.local, as the
+# original manual install was; only when the installed version differs.
+- name: Read the installed opencode version
+  slurp:
+    src: "{{ opencode_install_prefix }}/lib64/node_modules/@opencode/cli/package.json"
+  register: opencode_pkg
+  failed_when: false
+  when: (opencode_managed | default(false)) | bool and (opencode_pin_version | bool)
+  tags:
+    - opencode
+
+- name: Install the pinned opencode version
+  command: >-
+    npm install -g --prefix {{ opencode_install_prefix }}
+    {{ opencode_npm_package }}@{{ opencode_version }}
+  when:
+    - (opencode_managed | default(false)) | bool
+    - opencode_pin_version | bool
+    - (opencode_pkg.content is not defined) or ((opencode_pkg.content | b64decode | from_json).version != opencode_version)
+  notify: Restart the opencode background service
+  tags:
+    - opencode
+
+# opencode-quirk-guard at its pinned tag, into the global plugin directory, with its config
+- name: Fetch opencode-quirk-guard at the pinned version
+  git:
+    repo: "{{ opencode_quirk_guard_repo }}"
+    dest: "{{ ansible_user_dir }}/.cache/opencode-quirk-guard"
+    version: "{{ opencode_quirk_guard_version }}"
+    depth: 1
+    force: true
+  when: (opencode_quirk_guard_managed | default(false)) | bool
+  tags:
+    - opencode
+    - opencode_quirk_guard
+
+- name: Ensure the opencode plugin directory exists
+  file:
+    path: "{{ ansible_user_dir }}/.config/opencode/plugins"
+    state: directory
+    mode: '0755'
+  when: (opencode_quirk_guard_managed | default(false)) | bool
+  tags:
+    - opencode
+    - opencode_quirk_guard
+
+- name: Install the opencode-quirk-guard plugin
+  copy:
+    src: "{{ ansible_user_dir }}/.cache/opencode-quirk-guard/quirk-guard.js"
+    dest: "{{ ansible_user_dir }}/.config/opencode/plugins/quirk-guard.js"
+    remote_src: true
+    mode: '0644'
+  when: (opencode_quirk_guard_managed | default(false)) | bool
+  notify: Restart the opencode background service
+  tags:
+    - opencode
+    - opencode_quirk_guard
+
+- name: Render the opencode-quirk-guard config
+  copy:
+    content: "{{ opencode_quirk_guard_config | to_nice_json }}\n"
+    dest: "{{ ansible_user_dir }}/.config/opencode/quirk-guard.json"
+    mode: '0644'
+  when: (opencode_quirk_guard_managed | default(false)) | bool
+  notify: Restart the opencode background service
+  tags:
+    - opencode
+    - opencode_quirk_guard
+
 # opencode-pod: opencode in a rootless podman container that only sees the workspace
 # (files/sandbox/opencode-pod; opencode v2 has no sandbox of its own). Gated separately:
 # `opencode_sandbox_managed` (host_vars), so the launcher and image land only where wanted.

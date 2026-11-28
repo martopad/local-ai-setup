@@ -9,6 +9,9 @@
 {% set opencode_models = (llama_swap_models | default(target_models)) | selectattr('opencode_enabled', 'equalto', true) | list %}
 {
   "$schema": "https://opencode.ai/config.json",
+{% if opencode_pin_version | default(true) | bool %}
+  "autoupdate": false,
+{% endif %}
   "compaction": {
     "auto": false,
     "prune": false
