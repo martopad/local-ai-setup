@@ -1,13 +1,26 @@
-# Local coding models on vLLM (rootless Podman + systemd)
+# Local coding models behind llama-swap (rootless Podman + systemd + Ansible)
 
-Serves 30B-class coding models as an OpenAI-compatible endpoint on
-`127.0.0.1:8000` for use with opencode.
+Deploys local LLM backends as one OpenAI-compatible endpoint (llama-swap on `:8000`) for use with
+[opencode](https://opencode.ai). The main target is a two-box AMD Strix Halo pool over USB4;
+a desktop GPU box serves Qwen3.8.
 
-Target host: Gentoo with systemd, single RTX 5090 (32GB, Blackwell sm_120).
+> The Gufo (llama.cpp-derived) TP2 pooling that came first is retired: see `docs/tp2-pooling.md`. Its role lives on the
+> local branch `experimental/gufo`, not on `main`.
 
-> Related: two-box Strix Halo pooling (Gufo-TP2 over USB4 RDMA,
-> m5ai01 + m5ai02) — see `docs/tp2-pooling.md` and the `gufo_tp2` /
-> `usb4_rdma` roles in `ansible/`.
+## Running it
+
+Real inventory and host variables are not in this repository (they hold addresses and key paths). They live in a
+private `site-config` checkout next to this one. Start from the examples:
+
+```bash
+cp ansible/inventory.example.yaml ../site-config/inventory.yaml          # then edit
+cp ansible/host_vars/m5ai01.example.yaml ../site-config/host_vars/m5ai01.yaml   # likewise m5ai02, localhost
+cd ansible
+ansible-playbook -i ../../site-config/inventory.yaml playbook.yaml --check --diff
+```
+
+Host variables are loaded from `host_vars/` next to the inventory file, so always pass the inventory with `-i`. The
+playbook stops at start-up with a hint if it was run without one. `docs/ssh-config.example` shows the ssh aliases.
 
 ## Model support
 
@@ -111,7 +124,7 @@ systemctl --user daemon-reload
 systemctl --user start llama-swap
 ```
 
-Edit the `/home/USER` paths in `config.yaml` if your user differs — llama-swap
+Replace `/home/USER` in `config.yaml` with your home directory — llama-swap
 does not expand `$HOME` or systemd specifiers. Then:
 
 ```bash
@@ -183,9 +196,12 @@ The repo absorbs further vLLM machines (any VRAM, user, or model set). A new
 box shows up in exactly three places:
 
 1. **Inventory** — a host in the `vllm` group of `ansible/inventory.yaml`
-   (SSH: `ansible_host` + `ansible_user`).
-2. **Host keys** — `ansible/host_vars/<host>.yaml`
-   (contract: `ansible/host_vars/vllm-host-example.yaml`): its
+   (SSH: `ansible_host` + `ansible_user`). The real inventory is private:
+   keep it in a separate site-config checkout and start from
+   `ansible/inventory.example.yaml`.
+2. **Host keys** — `host_vars/<host>.yaml` next to the inventory
+   (contract: `ansible/host_vars/vllm-host-example.yaml`, starting points
+   `ansible/host_vars/*.example.yaml`): its
    `total_vram_gb`, and its own `llama_swap_models` when the GPU or model
    set differs (args and images are GPU-specific). Fresh hosts also set
    `llama_swap_install: true` (pinned binary install) and
@@ -195,8 +211,8 @@ box shows up in exactly three places:
    endpoint's model windows). Only *remote* endpoints live there — the
    local provider block is always rendered from the local model list.
 
-Then, per the standing rule: `ansible-playbook -i ansible/inventory.yaml
-ansible/playbook.yaml --check --diff`, review every file diff (the
+Then, per the standing rule: `cd ansible && ansible-playbook -i ../../site-config/inventory.yaml
+playbook.yaml --check --diff`, review every file diff (the
 llama_swap role writes BOTH the config and the service unit), and only
 then deploy for real.
 

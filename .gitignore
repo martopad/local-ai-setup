@@ -3,3 +3,12 @@ HANDOFF.md
 gentoo-overlay/
 .hf_env
 tmp/
+
+# site-specific files: they live in the private site-config repository
+ansible/inventory.yaml
+ansible/host_vars/*.yaml
+!ansible/host_vars/*.example.yaml
+!ansible/host_vars/vllm-host-example.yaml
+*.key
+.env*
+*vault*

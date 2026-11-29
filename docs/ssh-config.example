@@ -1,0 +1,19 @@
+# ~/.ssh/config fragment for the two pool boxes. Values are placeholders:
+# copy this, fill in your own addresses and key files, keep the real file private.
+Host m5ai01
+    HostName 192.0.2.4
+    User prod
+    IdentityFile ~/.ssh/keys/prod-m5ai01
+    IdentitiesOnly yes
+
+Host m5ai02
+    HostName 192.0.2.64
+    User prod
+    IdentityFile ~/.ssh/keys/prod-m5ai02
+    IdentitiesOnly yes
+
+# root access (system layer, usb4_rdma / strix_kernel_policy root plays): one key for both
+Host m5ai01-root m5ai02-root
+    User root
+    IdentityFile ~/.ssh/keys/root.key
+    IdentitiesOnly yes

@@ -27,8 +27,9 @@ Notes:
 | `~/.ssh/keys/prod-m5ai01` | `prod@` | m5ai01 only |
 | `~/.ssh/keys/prod-m5ai02` | `prod@` | m5ai02 only |
 
-The Ansible inventory already encodes the prod connections
-(`ansible_user: prod` + per-box `ansible_private_key_file`).
+The (private) Ansible inventory encodes the prod connections
+(`ansible_user: prod` + per-box `ansible_private_key_file`). Key paths are
+your own: see `docs/ssh-config.example` for host aliases.
 
 ### Box-to-box keys (peer relay paths)
 
@@ -71,7 +72,7 @@ landing files afterward (root-created artifacts are root-owned).
 
 ## Stale-comment fix
 
-`ansible/inventory.yaml`'s m5ai01 comment historically said "become tasks
+the m5ai01 inventory comment historically said "become tasks
 (portage, GTT config) go through prod's NOPASSWD sudo" — that was never true on
 m5ai02 and is also wrong on m5ai01 (no sudo on either box, verified
 2026-11-17). System/become work goes through the root path.
