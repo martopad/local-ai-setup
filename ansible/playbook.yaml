@@ -1,21 +1,31 @@
 ---
 # Deploy llama-swap (+ opencode client config) on the vllm model boxes
-# Inventory: ansible/inventory.yaml (group vllm; one entry per model box,
-# host-specific keys in ansible/host_vars/<host>.yaml)
+# Inventory: NOT in this repo. Pass your own with -i (group vllm; one entry per
+# model box; host-specific keys in host_vars/<host>.yaml next to it). Run from
+# this directory: ansible-playbook -i ../../site-config/inventory.yaml playbook.yaml
+# Templates: inventory.example.yaml and host_vars/*.example.yaml.
+- name: Start-up check (site-config passed on the command line)
+  hosts: vllm
+  gather_facts: false
+  tasks:
+    - name: The inventory must be the private one, not a file inside this repository
+      run_once: true
+      delegate_to: localhost
+      ansible.builtin.assert:
+        that:
+          - pool_m5ai01_ip is defined
+          - not (inventory_dir | default('') ).startswith(playbook_dir | dirname)
+        fail_msg: >-
+          This repository holds no real inventory. Run from the ansible/ directory with your private
+          site-config: ansible-playbook -i ../../site-config/inventory.yaml playbook.yaml ...
+          (the inventory must define pool_m5ai01_ip; see inventory.example.yaml).
+
 - name: Deploy llama-swap on vllm model boxes
   hosts: vllm
   roles:
     - system_base
     - nvidia_cdi
     - amd_gtt
-    # Two-box pooling (m5ai01 rank0 + m5ai02 rank1 over USB4 RDMA).
-    # Order contract: this role's scripts land BEFORE llama_swap, so
-    # the rendered cmd_override entry never points at a missing script
-    # (the config entry itself is gated on gufo_tp2_managed in the
-    # host_vars; cutover ordering in docs/tp2-pooling.md). The USB4
-    # RDMA persistence (usb4_rdma role) is a prerequisite for LAUNCH,
-    # not for the role's file deployment.
-    - gufo_tp2
     # portage_overlay + stuff_overlay are the dependency of
     # llama_swap_install: the first installs the shared overlay tooling
     # (git + eselect-repository), the second registers + syncs the
@@ -31,16 +41,15 @@
 # Root-gated play: the USB4 RDMA persistence layer (DKMS module,
 # modprobe params, tbv0 dummy). Root-side artifacts, so this play
 # runs as root. Cutover invocation (the gate is CLI, mirroring
-# system_base's root-gated tasks; -e gufo_tp2_managed=false keeps
+# system_base's root-gated tasks; the CLI gate keeps
 # play 1's prod-owned file deployment OUT of the root run so the
 # script ownership doesn't drift to root):
-#   ansible-playbook -i ansible/inventory.yaml ansible/playbook.yaml \
+#   ansible-playbook -i ../../site-config/inventory.yaml playbook.yaml \
 #     -l m5ai01,m5ai02 -e ansible_user=root \
-#     -e ansible_private_key_file=$HOME/.ssh/keys/root.key \
-#     -e usb4_rdma_managed=true -e gufo_tp2_managed=false
-# Cutover window: stop the gufo-tp2 pair first; the role's first
-# task refuses to run while the containers are live on the touched
-# host.
+#     -e ansible_private_key_file=$ROOT_KEY \
+#     -e usb4_rdma_managed=true
+# Cutover window: stop the pair first (the role's first task refuses to
+# run while the engine containers are live on the touched host).
 - name: USB4 RDMA persistence (root)
   hosts: vllm
   become: false
@@ -57,9 +66,9 @@
 # always generates the lab initramfs from a clean module tree. The
 # distro kernels keep the gufo module: booting back restores the gufo
 # stack. Invocation (root connection, CLI gate):
-#   ansible-playbook -i ansible/inventory.yaml ansible/playbook.yaml \
+#   ansible-playbook -i ../../site-config/inventory.yaml playbook.yaml \
 #     -l m5ai01,m5ai02 -e ansible_user=root \
-#     -e ansible_private_key_file=$HOME/.ssh/keys/root.key \
+#     -e ansible_private_key_file=$ROOT_KEY \
 #     -e strix_kernel_policy_managed=true
 - name: Strix lab-kernel policy (root)
   hosts: vllm

@@ -1,6 +1,12 @@
 # Two-box Gufo-TP2 pooling over USB4 RDMA (m5ai01 + m5ai02)
 
-Status: LIVE since 2026-11-10. This document is the operational record of
+> **RETIRED.** This describes the Gufo (llama.cpp-derived) TP2 pool. The
+> `gufo_tp2` role was removed from `main`; it lives on the local branch
+> `experimental/gufo`, and the pair now runs the strix engine (`strix_kernel_policy`
+> role manages its kernel). Kept as a historical record. Addresses are documentation
+> placeholders; the real ones live in the private site-config.
+
+Status (historical): LIVE from 2026-11-10 to 2026-11-18. This document is the operational record of
 the pooling experiment: what was built, what it measures, how to run/verify/
 roll back, and what the repo now owns.
 
@@ -93,7 +99,7 @@ pinned in both host_vars (`gufo_tp2_image_digest`).
 ### Routine (prod user, no special invocation)
 
 ```bash
-ansible-playbook -i ansible/inventory.yaml ansible/playbook.yaml -l m5ai01,m5ai02
+ansible-playbook -i ../../site-config/inventory.yaml playbook.yaml -l m5ai01,m5ai02
 ```
 
 Deploys the launcher scripts + ssh trust (converges to byte-identical
@@ -108,10 +114,10 @@ switch, or the first onboarding of a box)
 # 1. stop the pair (if live): POST /api/models/unload on :8000,
 #    or on each box: podman stop gufo-tp2-rank0 / gufo-tp2-rank1
 # 2. the root play:
-ansible-playbook -i ansible/inventory.yaml ansible/playbook.yaml \
+ansible-playbook -i ../../site-config/inventory.yaml playbook.yaml \
   -l m5ai01,m5ai02 -e ansible_user=root \
-  -e ansible_private_key_file=$HOME/.ssh/keys/root.key \
-  -e usb4_rdma_managed=true -e gufo_tp2_managed=false
+  -e ansible_private_key_file=$ROOT_KEY \
+  -e usb4_rdma_managed=true
 ```
 
 ### Transport module swap (gufo <-> strix engine on 7.3.4, 2026-11-13)
@@ -150,7 +156,7 @@ authorized_keys line on m5ai02 must be placed via the root key (the
 role's assert prints the exact command when the probe fails):
 
 ```bash
-ssh -i ~/.ssh/keys/root.key root@192.0.2.64 \
+ssh root@192.0.2.64 \
   "grep -qF '<contents of m5ai01:/home/prod/.ssh/id_ed25519_m5ai02.pub>' \
    /home/prod/.ssh/authorized_keys \
    || echo '<pub>' >> /home/prod/.ssh/authorized_keys"
