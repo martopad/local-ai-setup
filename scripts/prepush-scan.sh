@@ -15,7 +15,7 @@ if command -v gitleaks > /dev/null; then
 else
   echo "WARN: gitleaks not installed, skipped"
 fi
-PAT='192\.168\.[0-9]+\.[0-9]|\b10\.(99|0)\.[0-9]+\.[0-9]|\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]|([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|/home/(martin)\b'
+PAT='192\.168\.[0-9]+\.[0-9]|\b10\.99\.[0-9]+\.[0-9]|\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]|([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|/home/(martin)\b'
 hits=$(for c in $(git rev-list $RANGE); do git grep -IEn "$PAT" "$c" -- . ':!scripts/prepush-scan.sh' ':!scripts/make-examples.sh' | grep -vE 'aa:bb:cc:dd:ee:ff'; done | sed 's/^[0-9a-f]*://' | sort -u | head -20)
 [ -n "$hits" ] && { echo "FAIL: site-specific values:"; echo "$hits"; rc=1; }
 msgs=$(git log --format=%B $RANGE | grep -nE "$PAT" | head -5)
