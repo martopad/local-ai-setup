@@ -33,10 +33,11 @@ gufo_tp2_http_port: 8000          # rank0's server port (llama-swap proxies to i
 gufo_tp2_bootstrap_host: "192.0.2.4"
 gufo_tp2_bootstrap_port: 18515
 gufo_tp2_control_port: 18516
-# Shared secret for the TP control channel. Internal repo + private
-# LAN; rotate by changing the var and re-deploying both hosts
-# (regenerate with: openssl rand -hex 16).
-gufo_tp2_control_token: "REDACTED"
+# Shared secret for the TP control channel. Generated at deploy on the
+# control node and kept in ~/.cache/local-ai-setup/gufo-control-token
+# (lookup('password') creates it on first use and reads it afterwards).
+# To rotate: delete that file and re-deploy both hosts.
+gufo_tp2_control_token: "{{ lookup('password', '~/.cache/local-ai-setup/gufo-control-token length=32 chars=ascii_lowercase,digits') }}"
 
 # rank0 -> rank1 SSH (the wrapper starts rank1 detached). The key is
 # created by this role only when missing — never overwritten.
