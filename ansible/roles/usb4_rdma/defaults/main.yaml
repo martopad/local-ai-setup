@@ -48,7 +48,7 @@ usb4_rdma_blacklisted_modules:
 # 192.168.240.x (unroutable between the boxes by construction;
 # perftest handshakes go over the real LAN).
 usb4_rdma_roce_netdev: tbv0
-usb4_rdma_tbv0_ip: "198.51.100.1/24"
+usb4_rdma_tbv0_ip: "198.51.100.1/24"   # placeholder (documentation range): set per host in host_vars
 usb4_rdma_tbv0_uuid: ""   # set in host_vars; NM-generated if empty
 
 # Userspace provider (installed, verified; NOT rebuilt by this role —

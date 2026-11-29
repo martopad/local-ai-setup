@@ -100,7 +100,7 @@ opencode_plugins:
 vllm_endpoints:
   - provider: "m5"
     name: "m5ai01/m5ai02 (Strix 2-node pool, USB4 STREAM)"
-    base_url: "http://192.0.2.4:8000/v1"
+    base_url: "http://{{ pool_m5ai01_ip }}:8000/v1"  # defined in the private inventory (all.vars)
     # providerOptions: the openai-compatible provider merges unknown settings
     # keys into every request body sent to this endpoint.
     #  - preserve_thinking: keep earlier assistant reasoning in the replayed conversation, so the
