@@ -26,7 +26,7 @@ playbook stops at start-up with a hint if it was run without one. `docs/ssh-conf
 
 | Model | Status | Where |
 |---|---|---|
-| Qwen3.8 27B on the desktop GPU (SGLang with MTP) | supported | `ansible/group_vars/all.yaml`, `host_vars/localhost.yaml` |
+| Qwen3.8 27B on the desktop GPU (SGLang with MTP): Swift 1.5 (default) and the Gittensor build | supported | `ansible/group_vars/all.yaml`, `host_vars/localhost.yaml` |
 | DeepSeek V4.1 Flash (DS41) pair | experimental | branch `experimental/ds41` |
 | MiniMax M3.1 Flash (MM31) pair | experimental | branch `experimental/mm31` |
 
@@ -616,9 +616,18 @@ them: Context Analysis, Token Monitor, Tokenscope.
 
 The historian summarizes a chunk of conversation and emits a short compartment:
 prefill-heavy, generation-light. It runs on the resident GPU model
-(`vllm/qwen3.8-27b-text`, variant `no-thinking`, set in
-`~/.config/opencode/magic-context.jsonc`), since that model is already loaded and
-summarisation needs no reasoning.
+(`vllm/qwen3.8-27b-swift-text`, the default, variant `no-thinking` or `historian`,
+set in `~/.config/opencode/magic-context.jsonc`), since that model is already loaded and
+summarisation needs no reasoning. The historian's model id must always match the model
+the main session uses: the two Qwen entries share one exclusive GPU group, so pointing the
+historian at the other entry would swap models on every request. If you switch the default
+back to `vllm/qwen3.8-27b-text` (the Gittensor build), change the historian id with it, and
+restart opencode after any catalog change.
+
+Both Qwen entries skip the vision tower (`language_model_only`), so they are text only and
+the Swift entry's window is 227,328 tokens against 262,144 for the Gittensor build. The
+reasons, the measurements behind the choice and the memory settings are in the comments of
+`ansible/group_vars/all.yaml`.
 
 A CPU historian was tried and dropped (2026-11-24). Generation is
 bandwidth-bound: the 9800X3D's single CCD reads ~60 GB/s, so a 4B BF16 model

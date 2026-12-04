@@ -77,7 +77,7 @@ system_base_packages:
   - app-containers/podman
   - app-containers/nvidia-container-toolkit
 
-opencode_default_model: "vllm/qwen3.8-27b-text"
+opencode_default_model: "vllm/qwen3.8-27b-swift-text"
 
 opencode_instructions:
   - "~/.config/opencode/tool-use-rules.md"
@@ -164,11 +164,25 @@ llama_swap_routing:
     exclusive: true
     members:
       - "qwen3.8-27b-text"
+      - "qwen3.8-27b-swift-text"
 
 target_models:
   # limit_output: max tokens requested in a single model response. With
   # the current opencode schema it is independent of limit.context.
   # ---------------------------------------------------------------------------
+  # UPDATE 2026-12-05: both Qwen entries below now skip the vision tower with
+  # --json-model-override-args '{"language_model_only":true}' (SGLang's own
+  # --language-model-only rejects Qwen3_5ForConditionalGeneration, but the model
+  # config switch it sets is honoured). That frees ~0.9 GB, so the pool grew by
+  # ~34K tokens and the window could go to the model's native 262144. Image
+  # input is therefore rejected (capabilities.in is text only). Greedy text is
+  # not bit-identical to the vision-loaded model (near-tie token flips); code
+  # output and needle recall were identical. The pool/CTX numbers quoted in the
+  # calibration notes below predate this change. With the vision tower skipped and
+  # HiCache on, the gittensor entry boots at max_total_num_tokens=276514, so CTX is
+  # the model's native 262144; a 198K prefill plus a concurrent 38K request peaked
+  # with ~2.9 GB free (2026-12-05).
+  #
   # Qwen3.8 27B Gittensor MTP (NVFP4 + grafted MTP head), text+image.
   # SGLang v0.5.23 (localhost/sglang-rtx5090-mtp:0.5.23) with the k1 patches
   # baked in; EAGLE MTP speculative decoding (4 steps / topk 1 / 5 draft
@@ -224,7 +238,7 @@ target_models:
   - id: "qwen3.8-27b-text"
     name: "Qwen3.8 27B Gittensor MTP"
     opencode_name: "Qwen3.8 27B Gittensor MTP"
-    max_model_len: 243712
+    max_model_len: 262144
     limit_output: 16384
     container_name: "sglang-qwen38-27b-text"
     cmd_block: |
@@ -273,7 +287,7 @@ target_models:
           MEM_FRACTION=0.835
           EST_POOL=$(python3 -c "import sys; f,t,s=map(float,sys.argv[1:]); print(int((f*t-15700-100-74.8125*(s+1)-12)*1024/34))" "$MEM_FRACTION" "$TOTAL" "$MAMBA_SLOTS")
 
-          CTX=243712
+          CTX=262144
 
           if [ "$CTX" -lt 8192 ]; then
             echo "Insufficient GPU memory for SGLang: estimated KV pool $EST_POOL tokens" >&2
@@ -291,6 +305,7 @@ target_models:
             sglang serve
             "$MODEL"
             --model-type llm
+            --json-model-override-args "{\"language_model_only\":true}"
             --served-model-name qwen3.8-27b
             --chat-template "$SERVE_ROOT/templates/qwen3.8-upstream.jinja"
             --context-length "$CTX"
@@ -340,11 +355,197 @@ target_models:
     llama_swap_capabilities:
       in:
         - text
-        - image
       out:
         - text
       tools: true
-      context: 243712
+      context: 262144
+    # Template thinking controls (qwen3.8-upstream.jinja): enable_thinking
+    # false prefills an empty <think></think> (true non-thinking); otherwise
+    # reasoning_effort is low|medium|xhigh (default xhigh) - any other value
+    # raises in the template. no-thinking is the magic-context historian's
+    # variant (summarisation needs no reasoning).
+    # historian = no-thinking + request priority -1. With
+    # --radix-eviction-policy priority (and priority SCHEDULING left off, so
+    # an unset priority stays 0), SGLang evicts priority -1 prefix-cache
+    # entries before anything else: the magic-context historian's one-off
+    # prompts go first and the main session's cached prefix survives.
+    opencode_variants:
+      - id: no-thinking
+        body:
+          chat_template_kwargs:
+            enable_thinking: false
+      - id: historian
+        body:
+          priority: -1
+          chat_template_kwargs:
+            enable_thinking: false
+      - id: low
+        body:
+          chat_template_kwargs:
+            reasoning_effort: low
+      - id: medium
+        body:
+          chat_template_kwargs:
+            reasoning_effort: medium
+      - id: xhigh
+        body:
+          chat_template_kwargs:
+            reasoning_effort: xhigh
+    opencode_enabled: true
+
+  # ---------------------------------------------------------------------------
+  # Qwen3.8 27B Swift 1.5 (ukisai/Swift-1.5-Qwen3.8-27b-NVFP4 at revision
+  # 25482027debd5485e8108897ba9fed8d3ba16595). A reasoning-efficient fine-tune of Qwen3.8-27B: same
+  # architecture and chat template, NVFP4 MLPs with FP8 GDN/attention
+  # projections, and the BF16 MTP head inside the checkpoint (no graft step).
+  # Download once:  hf download ukisai/Swift-1.5-Qwen3.8-27b-NVFP4 \
+  #                   --revision 25482027debd5485e8108897ba9fed8d3ba16595
+  #
+  # Measured 2026-12-04/05 against the gittensor entry above (same engine, same
+  # flags; scratch benches, not committed):
+  #  - Decode is 11-16% slower per token (it reads 16.4 GiB of weights per step
+  #    against 13.5 GiB), but it thinks about a third less: GPQA Diamond, 40
+  #    paired questions at xhigh, 348K vs 528K tokens, same accuracy, 31% less
+  #    wall time. On agent tasks the vendor reports only ~16% fewer tokens, so
+  #    expect a smaller gain there. Output text length is unchanged: the saving
+  #    is hidden reasoning, which also slows context growth in agent loops.
+  #  - Gates passed on both models: opencode tool-call tasks 6/6, needle recall
+  #    at 154K and 203K tokens 3/3, hard GPQA subset 23/28 for each.
+  #  - Heavier weights shrink the KV pool, so this entry runs at
+  #    MEM_FRACTION=0.89 (the gittensor entry uses 0.835). Peak GPU use under a
+  #    190K prefill plus a concurrent request left ~1.66 GB free with the
+  #    desktop at 1.8 GB (~1.25 GB at 2.2 GB). 0.90 would be too tight.
+  #  - CTX follows the repo rule: (pool - 2048) rounded down to 1024, from the
+  #    boot log's max_total_num_tokens: 230316 with HiCache on, so CTX=227328.
+  #    Validated by running this entry's exact rendered command: a 171K prefill
+  #    plus a concurrent 40K request peaked at 31.2 GB used, ~1.45 GB free with
+  #    the desktop at 1.8 GB (~1.05 GB at 2.2 GB), the same spare vLLM leaves at
+  #    0.90. Lower MEM_FRACTION to 0.88 if the desktop ever needs more.
+  # ---------------------------------------------------------------------------
+  - id: "qwen3.8-27b-swift-text"
+    name: "Qwen3.8 27B Swift 1.5 MTP"
+    opencode_name: "Qwen3.8 27B Swift 1.5 MTP"
+    max_model_len: 227328
+    limit_output: 16384
+    container_name: "sglang-qwen38-27b-swift-text"
+    cmd_block: |
+      podman run --rm --init \
+        --name sglang-qwen38-27b-swift-text \
+        --device nvidia.com/gpu=all \
+        --group-add keep-groups \
+        --ipc=host \
+        --ulimit memlock=-1:-1 \
+        -p 127.0.0.1:${PORT}:8000 \
+        -v {{ podman_cache_base }}/huggingface:/workspace/hf:z \
+        -v {{ sglang_share_base }}:/workspace/sglang:z \
+        -e HF_HOME=/workspace/hf \
+        -e SERVE_ROOT=/workspace/sglang \
+        -e SGLANG_CACHE_DIR=/workspace/sglang/cache \
+        -e PYTHONPYCACHEPREFIX=/workspace/sglang/cache/pycache/0.5.23 \
+        -e HF_HUB_OFFLINE=1 \
+        -e SGLANG_EMPTY_CACHE_INTERVAL=30 \
+        -e SGLANG_ENABLE_HEALTH_ENDPOINT_GENERATION=false \
+        -e SGLANG_FLASHINFER_AUTOTUNE_EXTEND=1 \
+        -e SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK=0 \
+        -e SGLANG_HICACHE_HOST_ALLOC=cuda \
+        -e SGLANG_HICACHE_NO_STAGED_WRITE_BACK=1 \
+        -e SGLANG_OFFLOAD_EMBEDDING_EXACT_PIN=1 \
+        -e SGLANG_HICACHE_HOST_RESERVE_GB=6 \
+        -e SGLANG_OFFLOAD_EMBEDDING_TO_HOST=1 \
+        -e SGLANG_KV_SKIP_UNIT_SCALE_DIV=1 \
+        -e SGLANG_AUTOTUNE_TARGET_LMHEAD=1 \
+        -e SGLANG_ATTN_MLP_SILU_FP4_FUSION=1 \
+        localhost/sglang-rtx5090-mtp:0.5.23 \
+        bash -lc '
+          set -Eeuo pipefail
+          umask 077
+
+          source /opt/sglang-rtx5090-mtp/deploy/vastai/env.sh
+
+          MODEL=/workspace/hf/hub/models--ukisai--Swift-1.5-Qwen3.8-27b-NVFP4/snapshots/25482027debd5485e8108897ba9fed8d3ba16595
+          test -s "$MODEL/model.safetensors.index.json"
+          test -s "$SERVE_ROOT/templates/qwen3.8-upstream.jinja"
+
+          read -r FREE TOTAL < <(
+            python3 -c "import torch; f,t=torch.cuda.mem_get_info(0); print(f >> 20, t >> 20)"
+          )
+
+          MAMBA_SLOTS=12
+          MEM_FRACTION=0.89
+          EST_POOL=$(python3 -c "import sys; f,t,s=map(float,sys.argv[1:]); print(int((f*t-17900-100-74.8125*(s+1)-12)*1024/34))" "$MEM_FRACTION" "$TOTAL" "$MAMBA_SLOTS")
+
+          CTX=227328
+
+          if [ "$CTX" -lt 8192 ]; then
+            echo "Insufficient GPU memory for SGLang: estimated KV pool $EST_POOL tokens" >&2
+            exit 1
+          fi
+
+          echo "RTX 5090: $FREE/$TOTAL MiB free"
+          echo "Memory fraction: $MEM_FRACTION"
+          echo "Estimated KV pool: $EST_POOL tokens"
+          echo "Context length: $CTX"
+
+          mkdir -p "$SERVE_ROOT/logs" "$SERVE_ROOT/cache"
+
+          SERVE_ARGS=(
+            sglang serve
+            "$MODEL"
+            --model-type llm
+            --json-model-override-args "{\"language_model_only\":true}"
+            --served-model-name qwen3.8-27b
+            --chat-template "$SERVE_ROOT/templates/qwen3.8-upstream.jinja"
+            --context-length "$CTX"
+            --kv-cache-dtype fp8_e4m3
+            --attention-backend flashinfer
+            --mamba-ssm-dtype bfloat16
+            --mem-fraction-static "$MEM_FRACTION"
+            --max-mamba-cache-size "$MAMBA_SLOTS"
+            --disable-prefill-cuda-graph
+            --chunked-prefill-size 2048
+            --max-running-requests 2
+            --cuda-graph-max-bs-decode 2
+            --cuda-graph-bs-decode 1 2
+            --reasoning-parser qwen3
+            --tool-call-parser qwen3_coder
+            --speculative-algorithm EAGLE
+            --speculative-num-steps 4
+            --speculative-eagle-topk 1
+            --speculative-num-draft-tokens 5
+            --enable-linear-replayssm-spec
+            --mamba-radix-cache-strategy extra_buffer_lazy
+            --mamba-max-states-per-path 2
+            --radix-eviction-policy priority
+            --sleep-on-idle
+            --enable-hierarchical-cache
+            --hicache-size 16
+            --hicache-mem-layout page_first
+            --hicache-io-backend kernel
+            --hicache-write-policy write_through
+            --enable-metrics
+            --enable-cache-report
+            --host 0.0.0.0
+            --port 8000
+          )
+
+          echo "SGLang model path: ${SERVE_ARGS[2]}"
+
+          exec "${SERVE_ARGS[@]}" \
+            >> "$SERVE_ROOT/logs/server.log" 2>&1
+        '
+    cmdStop: "podman stop --time 45 --ignore sglang-qwen38-27b-swift-text"
+    proxy: "http://127.0.0.1:${PORT}"
+    checkEndpoint: "/health"
+    ttl: 0
+    use_model_name: "qwen3.8-27b"
+    unload_timeout: 60
+    llama_swap_capabilities:
+      in:
+        - text
+      out:
+        - text
+      tools: true
+      context: 227328
     # Template thinking controls (qwen3.8-upstream.jinja): enable_thinking
     # false prefills an empty <think></think> (true non-thinking); otherwise
     # reasoning_effort is low|medium|xhigh (default xhigh) - any other value
