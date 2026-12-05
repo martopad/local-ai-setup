@@ -98,6 +98,25 @@ llama_swap_linger: false    # linger was enabled once (root, bootstrap);
 # gpu_podman_flags override is needed on this host.
 
 llama_swap_models:
+  # RESIDENT ENGINE (2026-11-11 cutover): GLM-5.3-Flash, 2-rank TP2 over
+  #    USB4 STREAM on the strix lab kernel (c, both boxes). The
+  #    orchestrator launcher is rendered by the strix_glm5 role
+  #    (in-repo since 2026-11-13): glm5-swap.sh starts rank1 on the
+  #    peer over prod-SSH and runs rank0 in the foreground on ${PORT},
+  #    so llama-swap's load/stop semantics stay clean.
+  #    container_name grows the service unit's ExecStopPost
+  #    safety net.
+  - id: glm-5.3-flash-tp2
+    name: "GLM-5.3-Flash TP2 (EXL3 4.05bpw, 2x Strix Halo, USB4 STREAM)"
+    vllm: false
+    cmd_override: /home/prod/glm5-swap.sh run ${PORT}
+    cmdStop: /home/prod/glm5-swap.sh stop
+    proxy: http://127.0.0.1:${PORT}
+    checkEndpoint: /v1/models
+    ttl: 1800
+    container_name: strix-glm5-rank0
+    opencode_enabled: false
+
   # RESIDENT ENGINE: DeepSeek-V4.1-Flash, expert-TP2 over USB4 STREAM on the strix lab kernel (both
   #    boxes). The orchestrator launcher is rendered by the strix_ds41 role: strix-ds41-swap.sh starts rank1
   #    on the peer over prod-SSH and runs rank0 in the foreground on ${PORT}, so llama-swap's load/stop
@@ -140,6 +159,7 @@ llama_swap_routing:
       # Only enabled models may appear here (llama-swap refuses to start
       # when a member has no model config; the template guard enforces
       # it at deploy time).
+      - "glm-5.3-flash-tp2"
       - "deepseek-v4.1-flash-tp2"
       # gufo fallback DROPPED 2026-11-18 (the m5 pool routes only the 2-node model; see the DROPPED note in the catalog above).
 
@@ -167,3 +187,17 @@ ds41_guard_config:
   default_sampling:
     temperature: 1.0
     top_p: 1.0
+
+# GLM-5.3-Flash TP2 engine pairing (strix_glm5 role, 2026-11-13):
+# this box is the rank0/orchestrator side. The prod layer renders
+# /home/prod/glm5-swap.sh (the catalog entry's cmd_override); the
+# root layer (separate play) owns the udev perms rule + the
+# GRUB_DEFAULT pin so a reboot keeps the pool on the lab kernel.
+# Everything except the pair facts falls back to the role defaults;
+# the prod->m5ai02 SSH key is a credential (out-of-band — only its
+# path is managed here).
+strix_glm5_managed: true
+strix_glm5_pair_role: rank0
+strix_glm5_peer_host: "192.0.2.64"
+strix_glm5_peer_user: "prod"
+strix_glm5_peer_ssh_key: "/home/prod/.ssh/id_ed25519_m5ai02"

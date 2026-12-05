@@ -120,6 +120,45 @@ vllm_endpoints:
     # from the m5 router catalog lands in host_vars/m5ai01.yaml in the same
     # cutover).
     models:
+      "glm-5.3-flash-tp2":
+        context: 262144      # = strix_glm5_capacity (2026-11-27): every turn prefix-cached up to ~185K; magic-context compacts at ~170K
+        output: 32768        # 2026-11-27: at max effort one review-subagent turn used 16,265 of 16,384 (reasoning + answer)
+        name: "GLM-5.3-Flash TP2 (EXL3 4.05bpw, 2x Strix Halo, USB4 STREAM)"
+        # GLM-5.3-Flash always thinks: the engine's renderer always opens the
+        # reasoning block and knows only the efforts low / high / max (any
+        # other value, and none, = max); enable_thinking:false is ignored
+        # (engine 0c8c6748, 2026-11-27). So `fast` is the LOW effort tier, not
+        # thinking-off. (preserve_thinking is a deployment-level knob - the
+        # provider setting + GLM-serve default keep prior reasoning for stable
+        # prefix-cache - not a per-request level, so it is not a variant here.)
+        # body: merged into EVERY request to this model (variants add theirs):
+        # Z.ai's agentic sampling, temperature 1.0 / top_p 1.0; the pair decodes
+        # sampled requests through MTP (strix_glm5_extra_env, coupled: the same
+        # tokens as plain sampling, 25 -> 28-43 tok/s). GLM has no guard, so
+        # this is the only place its sampling default is set.
+        body:
+          temperature: 1.0
+          top_p: 1.0
+        capabilities:
+          reasoning:
+            supported: true
+        variants:
+          - id: "fast"
+            body:
+              enable_thinking: true
+              reasoning_effort: low
+          - id: "low"
+            body:
+              enable_thinking: true
+              reasoning_effort: low
+          - id: "high"
+            body:
+              enable_thinking: true
+              reasoning_effort: high
+          - id: "max"
+            body:
+              enable_thinking: true
+              reasoning_effort: max
       # DeepSeek V4.1 Flash (2026-11-21): the expert-TP2 "one 256 GB
       # machine" — 748B total / 16B active (faster 2-node DECODE than mm31:
       # 16B active < 23B, and the expert-TP2 split avoids the per-layer

@@ -28,7 +28,7 @@ playbook stops at start-up with a hint if it was run without one. `docs/ssh-conf
 |---|---|---|
 | DeepSeek V4.1 Flash (DS41) on the two-box Strix Halo pool (strix engine, expert-TP2 over USB4) behind `ds41-guard` | **supported** | `ansible/roles/strix_ds41`, `ansible/roles/ds41_guard`, `docs/ds41.md` |
 | Qwen3.8 27B on the desktop GPU (SGLang with MTP): Swift 1.5 (default) and the Gittensor build | supported | `ansible/group_vars/all.yaml`, `host_vars/localhost.yaml` |
-| GLM-5.3-Flash pair | experimental | branch `experimental/glm` |
+| GLM-5.3-Flash on the two-box Strix Halo pool (strix engine, TP2 over USB4) | **this branch** (experimental) | `ansible/roles/strix_glm5`, `docs/strix-gtt-capacity.md` |
 | MiniMax M3.1 Flash (MM31) pair | experimental | branch `experimental/mm31` |
 
 The experimental branches are not maintained to the same standard. They were built on an earlier `main`, so they do
