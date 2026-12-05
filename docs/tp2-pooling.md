@@ -1,7 +1,7 @@
 # Two-box Gufo-TP2 pooling over USB4 RDMA (m5ai01 + m5ai02)
 
 > **RETIRED.** This describes the Gufo (llama.cpp-derived) TP2 pool. The
-> `gufo_tp2` role was removed from `main`; it lives on the local branch
+> `gufo_tp2` role was removed from `main`; it lives on the branch
 > `experimental/gufo`, and the pair now runs the strix engine (`strix_kernel_policy`
 > role manages its kernel). Kept as a historical record. Addresses are documentation
 > placeholders; the real ones live in the private site-config.

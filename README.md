@@ -5,7 +5,7 @@ Deploys local LLM backends as one OpenAI-compatible endpoint (llama-swap on `:80
 a desktop GPU box serves Qwen3.8.
 
 > The Gufo (llama.cpp-derived) TP2 pooling that came first is retired: see `docs/tp2-pooling.md`. Its role lives on the
-> local branch `experimental/gufo`, not on `main`.
+> branch `experimental/gufo`, not on `main`.
 
 ## Running it
 
@@ -31,8 +31,8 @@ playbook stops at start-up with a hint if it was run without one. `docs/ssh-conf
 | GLM-5.3-Flash pair | experimental | branch `experimental/glm` |
 | MiniMax M3.1 Flash (MM31) pair | experimental | branch `experimental/mm31` |
 
-The experimental branches are not maintained to the same standard. They were built on an earlier `main`, so they do
-not merge onto the current one without a rebase.
+The experimental branches (pushed to this repository) are not maintained to the same standard. They are rebased onto
+`main` as it stands and add their model on top of it.
 
 Companion repositories (each with its own tests and releases): `opencode-quirk-guard` (an opencode plugin with
 workarounds for Qwen), `ds41-guard` (the DS41 loop guard) and `opencode-pod` (the rootless podman sandbox for
