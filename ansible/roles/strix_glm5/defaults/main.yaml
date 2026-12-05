@@ -1,0 +1,96 @@
+# Strix GLM-5.3-Flash TP2 engine wiring (gate: strix_glm5_managed).
+#
+# Formalizes the out-of-band GLM cutover wiring (2026-11-11, note #9)
+# into the repo: the launcher scripts the llama-swap catalog's
+# cmd_override references, the /dev/tbstream udev perms rule, and the
+# GRUB_DEFAULT pin that keeps the pool on the lab kernel across
+# reboots. The gufo cutover flips strix_glm5_grub_default to the
+# 7.3.4 entry; every other value here is cutover-neutral.
+
+# Gate off = role is inert (both layers).
+strix_glm5_managed: false
+
+# Which side of the pair this host is: rank0 (orchestrator + HTTP),
+# rank1 (detached worker), or none (role inert for the launchers).
+strix_glm5_pair_role: none
+
+# Lab kernel release the GLM pool runs on (strix-kernel ebuild
+# LOCALVERSION family; c = the 2026-11-11 release). The GRUB_DEFAULT
+# pin is derived from it; the gufo cutover changes this.
+strix_glm5_release: "7.3.0-rc5-strix-gpu-bosgame-20261111c"
+# The GRUB_DEFAULT value: submenu > entry title, as /etc/default/grub
+# and grub-mkconfig expect. (The generated /boot/grub/grub.cfg stays
+# unmanaged; only the input side is owned.)
+strix_glm5_grub_default: "Advanced options for Gentoo GNU/Linux>Gentoo GNU/Linux, with Linux 7.3.0-rc5-strix-gpu-bosgame-20261111c"
+
+# Engine image + in-container binary (built from the vendored
+# Dockerfile in the strix_glm role's files/docker/, on each box).
+# 2026-11-27: engine 0c8c6748 (the 2026-11-11 51b42906 build is kept as :gfx1151-51b42906 for rollback).
+strix_glm5_image: "localhost/strix-glm5:gfx1151"
+strix_glm5_bin: "/build/strix-engine-lab/build/strix-glm5-serve"
+
+# Model: GLM-5.3-Flash EXL3 (4.05bpw), host-side weights dir.
+strix_glm5_model_id: "glm-5.3-flash-tp2"
+strix_glm5_model_dir: "/home/prod/models/glm53/glm"
+
+# Serve window: --capacity (262144 since 2026-11-27, see below), --slots 1 (both ranks; the
+# engine's KV allocation is EAGER, so a too-big value fails the startup
+# headroom admission, not OOM mid-run). --slots 1 is the pool's 1-in-
+# flight default (single-user setup).
+#
+# 2026-11-18 deployable-context test (docs/strix-gtt-capacity.md §2.3):
+# under 1-in-flight the engine ADMITS the model's full 1M context
+# (1048576, ~24 GiB GTT / ~20 GiB RAM headroom) — but that is admission-
+# only. Real queries past ~371K trip the 4 GiB MemAvailable watchdog
+# (a 512K request aborted at 3.61 GiB headroom < the 4.00 GiB floor; a
+# 372,059-token prompt served OK at ~30 tok/s). So the DEPLOYABLE ceiling
+# is ~371K, not 1M. The production --capacity was 371712 until 2026-11-27 (363x1024, just
+# under the verified-OK point) so the engine admits exactly what the
+# desktop opencode m5 provider allows (all.yaml m5 / glm-5.3-flash-tp2
+# context = 371712). Raising it toward 1M gains nothing: the watchdog
+# binds at ~371K. (8-slot shape, pre-1-in-flight: max was 191488.)
+#
+# 2026-11-27 (engine 0c8c6748, one conversation with every turn prefix-cached; user decision):
+# --capacity 262144. The prefix cache keeps host-RAM snapshots of ~20 KB per token + ~150 MB
+# each, and a store needs (a) budget >= the restored snapshot (pinned while its request runs)
+# + the new one, and (b) MemAvailable >= the new snapshot + the 8 GiB RAM margin, checked
+# BEFORE eviction. Steady state is therefore 2 snapshots held and 3 x snapshot + 8 GiB <= idle
+# MemAvailable (19.6 GiB at 262144; 18.3 at 327680; ~17 at 371712). At 262144 a prompt stays
+# cached up to ~185-190K tokens, above magic-context's 65 % compaction point (~170K); at 327680
+# it would only reach ~172K against a 213K compaction point. Measured:
+# loop-repro/bench/results/glm-settings-20261127/NOTES.md. Keep all.yaml's opencode context equal.
+strix_glm5_capacity: 262144
+# Prompt-prefix cache: per-rank host-RAM LRU in GiB (both ranks must agree; 0 = off; engine
+# default 4). Engine 0c8c6748 (2026-11-27) removed --prefix-store-min-ram-gib (the old store gate,
+# which the pool lifted to 0 because the boxes sit at ~13.5 GiB MemAvailable): a store now needs
+# MemAvailable >= snapshot + the load admission's RAM margin (8 GiB default, STRIX_GLM_MEM_MARGIN_GIB).
+# 7.5 GiB = two ~190K-token snapshots (see the capacity note above); larger budgets break rule (b).
+strix_glm5_prefix_cache_gib: 7.5
+# Optional STRIX_GLM_MEM_MARGIN_GIB override on both ranks ("" = the engine's 8 GiB). It is also the
+# load admission's host floor, so lowering it trades OOM margin for prefix stores.
+strix_glm5_mem_margin_gib: ""
+# Extra engine environment on BOTH ranks (the hello refuses mismatched engine options), rendered
+# as -e KEY=VALUE, e.g. {"STRIX_GLM_SERVE_SAMPLED_MTP": "coupled"} (sampled requests through MTP).
+# 2026-11-27: sampled requests decode through MTP (coupled acceptance). Verified on the pair: 7/7
+# seeded outputs token-identical to plain sampling, decode 25 -> 28-43 tok/s
+# (loop-repro/bench/results/glm-settings-20261127/NOTES.md). opencode samples GLM at 1.0 / 1.0.
+strix_glm5_extra_env:
+  STRIX_GLM_SERVE_SAMPLED_MTP: coupled
+# pxdbg journal diagnostics (find/store lines in journalctl): true =
+# render `-e STRIX_GLM_DEBUG_PREFIX=1` into both launchers.
+strix_glm5_debug_prefix: true
+
+# Container names (rank0 also feeds the llama-swap service unit's
+# ExecStopPost safety net via the catalog's container_name).
+strix_glm5_container_rank0: "strix-glm5-rank0"
+strix_glm5_container_rank1: "strix-glm5-rank1"
+
+# rank0 -> rank1 orchestration (only the rank0 host uses these):
+# prod-SSH with a key-only credential (the key file itself is
+# out-of-band; only its path is managed here).
+strix_glm5_peer_host: "192.0.2.64"   # placeholder (documentation range): set the real address in host_vars
+strix_glm5_peer_user: "prod"
+strix_glm5_peer_ssh_key: "/home/prod/.ssh/id_ed25519_m5ai02"
+strix_glm5_peer_launcher: "/home/prod/glm5-rank1.sh"
+# rank1 log (the detached nohup target + status tail).
+strix_glm5_rank1_log: "/home/prod/glm5-rank1.log"

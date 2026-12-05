@@ -1,0 +1,66 @@
+#!/bin/bash
+# llama-swap launcher, containerized GLM-5.3 TP2 ({{ strix_glm5_image }} on
+# this box + {{ strix_glm5_peer_host }}, USB4 STREAM transport, /dev/tbstream0-3).
+#
+#   run PORT : stop stale pair, start rank1 on {{ strix_glm5_peer_host }} (background),
+#              exec rank0 in foreground on PORT
+#   stop     : stop both ranks (llama-swap cmdStop)
+#
+# Rank0 runs foreground with --rm --init so llama-swap's SIGTERM/cmdStop
+# semantics stay clean (same contract as tp2-swap.sh).
+set -euo pipefail
+exec > >(tee -a "$HOME/glm5-swap.log") 2>&1
+echo "=== glm5-swap $(date '+%F %T') args: $*"
+
+SSH_M502="ssh -i {{ strix_glm5_peer_ssh_key }} -o BatchMode=yes -o ConnectTimeout=5 {{ strix_glm5_peer_user }}@{{ strix_glm5_peer_host }}"
+MID="{{ strix_glm5_model_id }}"
+IMAGE="{{ strix_glm5_image }}"
+BIN="{{ strix_glm5_bin }}"
+COMMON="--device /dev/tbstream0 --device /dev/tbstream1 --device /dev/tbstream2 --device /dev/tbstream3 --device /dev/kfd --device /dev/dri/renderD128 -v /run/usb4stream-layout.json:/run/usb4stream-layout.json:ro -v {{ strix_glm5_model_dir }}:/models:ro"
+
+# Both rank containers gone? Containers, not processes: `pgrep -x strix-glm5-serve` never
+# matched (the comm is truncated to 15 chars), so the old wait never waited and a restart could
+# race the old ranks (2026-11-27: rank0 "usb4 pairing: no answer from the peer" after 3 min).
+# Over ssh, rc 1 = gone, 0 = still there, 255 = ssh failed.
+ranks_gone() {
+  podman container exists {{ strix_glm5_container_rank0 }} && return 1
+  local rc=0
+  $SSH_M502 "podman container exists {{ strix_glm5_container_rank1 }}" || rc=$?
+  [ "$rc" -eq 1 ]
+}
+
+stop_all() {
+  echo "glm5-swap: stopping both ranks"
+  podman stop -t 30 --ignore {{ strix_glm5_container_rank0 }} 2>/dev/null || true
+  $SSH_M502 "{{ strix_glm5_peer_launcher }} stop" 2>/dev/null || true
+  for _ in $(seq 1 60); do
+    if ranks_gone; then
+      echo "glm5-swap: both ranks gone"
+      sleep 5   # let both GPUs and the tbstream devices settle before a new pair opens them
+      return 0
+    fi
+    sleep 1
+  done
+  echo "glm5-swap: WARNING: a rank container still exists after 60 s"
+}
+
+case "${1:-run}" in
+  run)
+    PORT="${2:?usage: glm5-swap.sh run PORT}"
+    stop_all
+    $SSH_M502 "{{ strix_glm5_peer_launcher }} start"
+    sleep 10   # rank1 model load; rank0's hello handshake waits for the peer
+    exec podman run --rm {% if strix_glm5_debug_prefix %}-e STRIX_GLM_DEBUG_PREFIX=1 {% endif %}{% if strix_glm5_mem_margin_gib | string | length %}-e STRIX_GLM_MEM_MARGIN_GIB={{ strix_glm5_mem_margin_gib }} {% endif %}{% for k, v in (strix_glm5_extra_env | default({})).items() %}-e {{ k }}={{ v }} {% endfor %}--init --net=host $COMMON \
+      --name {{ strix_glm5_container_rank0 }} \
+      "$IMAGE" "$BIN" /models --world 2 --rank 0 --transport usb4-auto \
+      --host 0.0.0.0 --port "$PORT" --model-id "$MID" --capacity {{ strix_glm5_capacity }} --slots 1 --prefix-cache-gib {{ strix_glm5_prefix_cache_gib }}
+    ;;
+  stop)
+    stop_all
+    echo "glm5-swap: pair stopped"
+    ;;
+  status)
+    podman ps --filter name={{ strix_glm5_container_rank0 }} --format "{% raw %}{{.Names}}: {{.Status}}{% endraw %}"
+    $SSH_M502 "{{ strix_glm5_peer_launcher }} status"
+    ;;
+esac

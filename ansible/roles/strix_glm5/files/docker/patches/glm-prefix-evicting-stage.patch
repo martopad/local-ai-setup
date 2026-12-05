@@ -1,0 +1,39 @@
+diff --git a/src/glm/serve/glm_serve_prefix_cache.hpp b/src/glm/serve/glm_serve_prefix_cache.hpp
+index 2932f2db..a8600fe6 100644
+--- a/src/glm/serve/glm_serve_prefix_cache.hpp
++++ b/src/glm/serve/glm_serve_prefix_cache.hpp
+@@ -125,7 +125,7 @@ public:
+         c.ids = std::move(e.ids);
+         c.frontier = e.frontier;
+         c.payload_bytes = e.state.size();
+-        if (!keep_.can_stage(c.payload_bytes, c.ids.size())) return false;
++        if (!can_stage(c.payload_bytes, c.ids.size())) return false;
+         try {
+             pending_payload_.emplace_back(e.id, std::move(e.state));
+             if (!keep_.prepare(std::move(c))) { commit(false); return false; }
+@@ -139,7 +139,24 @@ public:
+         if (keep_.commit(accept)) payload_.splice(payload_.end(), pending_payload_);
+         pending_payload_.clear(); // destroy the owner, including vector capacity
+     }
+-    bool can_stage(std::uint64_t bytes, std::size_t tokens) const { return keep_.can_stage(bytes, tokens); }
++    // Admission of a store against the keep budget. ConversationKeep::can_stage only counts free budget, so once the
++    // kept snapshots fill it every new key was refused and the lead's LRU victims() (which runs after the paired vote)
++    // never got to make room: the cache stopped storing until a restart. Here unleased entries count as room when
++    // reclaim_plan() (the same LRU order, leased entries skipped) can free the shortfall; victims() then evicts them
++    // on both ranks before the commit, whose pending_fits() still enforces the budget. Real RAM stays guarded by
++    // prefix_store_fits (MemAvailable >= bound + margin) before this check. [local patch, glm-vllm 2026-11-27]
++    bool can_stage(std::uint64_t bytes, std::size_t tokens) const {
++        if (keep_.can_stage(bytes, tokens)) return true;
++        const auto charge = strix::serve::ConversationKeep::charged_bytes(bytes, tokens);
++        const auto budget = keep_.budget(), held = keep_.bytes();
++        if (bytes == 0 || charge < bytes || charge > budget || keep_.pending_bytes() != 0 || held < budget - charge)
++            return false;
++        const auto need = held - (budget - charge);
++        std::uint64_t freed = 0;
++        for (const auto id : keep_.reclaim_plan(need))
++            if (const auto* e = keep_.get(id)) freed += e->bytes;
++        return freed >= need;
++    }
+     std::vector<std::uint64_t> reclaim_plan(std::uint64_t target) const { return keep_.reclaim_plan(target); }
+     std::vector<std::uint64_t> shrink_plan() const { return keep_.shrink_plan(); }
+     void set_budget(std::uint64_t b) { keep_.set_budget(b); }

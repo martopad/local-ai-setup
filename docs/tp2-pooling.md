@@ -2,8 +2,8 @@
 
 > **RETIRED.** This describes the Gufo (llama.cpp-derived) TP2 pool. The
 > `gufo_tp2` role was removed from `main`; it lives on the local branch
-> `experimental/gufo`, and the pair now runs the strix engine (`strix_kernel_policy`
-> role manages its kernel). Kept as a historical record. Addresses are documentation
+> `experimental/gufo`, and the pair now runs GLM-5.3-Flash (`strix_glm5`
+> role). Kept as a historical record. Addresses are documentation
 > placeholders; the real ones live in the private site-config.
 
 Status (historical): LIVE from 2026-11-10 to 2026-11-18. This document is the operational record of
@@ -25,7 +25,7 @@ roll back, and what the repo now owns.
 
 - Two BOSGAME BeyondMax (Strix Halo / gfx1151) units, 128 GB unified
   memory each, BIOS: UMA frame buffer = 1 GiB, GTT pinned to 117.2 GiB
-  (30720000 pages; bumped from 110 GiB on 2026-11-11 for the strix
+  (30720000 pages; bumped from 110 GiB on 2026-11-11 for the GLM-5.3
   engine) via `ttm.pages_limit=30720000` (kernel cmdline; see the
   amd_gtt role notes — on m5ai02 the boot loader bypasses
   /etc/modprobe.d, so the cmdline is the source of truth).
@@ -120,20 +120,20 @@ ansible-playbook -i ../../site-config/inventory.yaml playbook.yaml \
   -e usb4_rdma_managed=true
 ```
 
-### Transport module swap (gufo <-> strix engine on 7.3.4, 2026-11-13)
+### Transport module swap (gufo <-> GLM on 7.3.4, 2026-11-13)
 
-The gufo RDMA module (`thunderbolt_ibverbs`) and the strix stream
+The gufo RDMA module (`thunderbolt_ibverbs`) and the GLM stream
 layer (`thunderbolt_stream`) share the NHI rings — only one can hold
 them at a time, on any kernel:
 
-- **strix engine resident** (the default): the module is NOT loaded at boot
+- **GLM resident** (the default): the module is NOT loaded at boot
   (no modules-load.d entry; the DKMS allowlist keeps it out of the
   lab kernels). If it was loaded for a gufo session: `rmmod
-  thunderbolt_ibverbs` on both boxes, then fire the strix catalog
+  thunderbolt_ibverbs` on both boxes, then fire the GLM catalog
   entry.
 - **gufo session**: `modprobe thunderbolt_ibverbs` on both boxes (the
   `.ko` is pre-built by the 40-dkms install chain for 7.3.4), stop
-  the strix pair, then fire a gufo catalog entry.
+  the GLM pair, then fire a gufo catalog entry.
 
 While the module is loaded, `thunderbolt_stream` stream opens fail
 with `ENOMEM` (ring reservation by the module), and vice versa — so
@@ -141,7 +141,8 @@ the cutover between the engines always starts with the module swap.
 
 Verified on 7.3.4-gentoo-dist (Experiment B, 2026-11-13): gufo TP2
 pair 51.7 tok/s decode (MTP 225/272 accepted), gufo single-rank
-57.8 tok/s, strix pair restored after `rmmod`. The RDMA rails register
+57.8 tok/s, GLM pair restored after `rmmod` at 42.7 tok/s with a
+95% prefix-cache hit on the 2-turn probe. The RDMA rails register
 on modprobe alone (4 `usb4_rdma` devices, tbv0 netdev), no XDomain
 service pairing needed for enumeration.
 
@@ -239,7 +240,8 @@ them). Q8 weights are the expected remedy for the verbose loop.
   `nohup` is debug-adequate; the unit survives box reboots better)
 - Q8 weights (~2× the weight footprint; check the 117.2 GiB GTT
   budget before the sync)
-- Second cable for the big-model path (large-model class). The 1 m "TB5 80G" cable trains the full 40 Gbps (20.0 Gb/s
+- Second cable for the big-model path (GLM-5.3-Flash / DeepSeek
+  class). The 1 m "TB5 80G" cable trains the full 40 Gbps (20.0 Gb/s
   × 2) but ONLY in a specific orientation (the m5ai02 end flipped
   180°); unflipped it settles at 20 G. 40 G is confirmed stable
   across cold boots in that orientation. CAUTION: an unmarked
