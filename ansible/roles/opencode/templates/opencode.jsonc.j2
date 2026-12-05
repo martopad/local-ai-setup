@@ -27,7 +27,7 @@
 {% endfor %}
   ],
   "providers": {
-    "vllm": {
+    "desktop": {
       "package": "@opencode/ai/providers/openai-compatible",
       "name": "local (llama-swap / vLLM)",
       "settings": {
@@ -59,7 +59,7 @@
 {% endfor %}
       }
     }{{ "," if (vllm_endpoints | default([])) | length }}
-{# Remote providers (one per entry in vllm_endpoints; the local "vllm"
+{# Remote providers (one per entry in vllm_endpoints; the local "desktop"
    provider above is rendered from the model list, not from here). Each
    entry carries its own model catalog -- windows are that endpoint's
    business. #}

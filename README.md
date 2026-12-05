@@ -617,7 +617,7 @@ them: Context Analysis, Token Monitor, Tokenscope.
 
 The historian summarizes a chunk of conversation and emits a short compartment:
 prefill-heavy, generation-light. It runs on the resident GPU model
-(`vllm/qwen3.8-27b-swift-text`, the default, variant `no-thinking` or `historian`,
+(`desktop/qwen3.8-27b-swift-text`, the default, variant `no-thinking` or `historian`,
 deployed by the opencode role to `~/.config/cortexkit/magic-context.jsonc`), since that model is already loaded and
 summarisation needs no reasoning. The historian's model id must always match the model
 the main session uses: the two Qwen entries share one exclusive GPU group, so pointing the

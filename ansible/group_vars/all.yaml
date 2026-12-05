@@ -77,7 +77,7 @@ system_base_packages:
   - app-containers/podman
   - app-containers/nvidia-container-toolkit
 
-opencode_default_model: "vllm/qwen3.8-27b-swift-text"
+opencode_default_model: "desktop/qwen3.8-27b-swift-text"
 
 opencode_instructions:
   - "~/.config/opencode/tool-use-rules.md"
@@ -89,8 +89,8 @@ opencode_plugins:
   - "opencode-cache-hit@latest"
 
 # Remote vLLM endpoints for the opencode config: each entry renders a
-# SECOND provider block (the local "vllm" provider is rendered from the
-# model list, never from here). Keys must be unique and never "vllm" —
+# SECOND provider block (the local "desktop" provider is rendered from the
+# model list, never from here). Keys must be unique and never "desktop" —
 # asserted by the opencode role. When a new model box joins, add its
 # entry here (its windows from ITS llama_swap_models/max_model_len).
 # m5ai01 (192.0.2.4, Strix Halo/ROCm, user prod, key-only): the

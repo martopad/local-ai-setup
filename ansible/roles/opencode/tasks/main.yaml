@@ -17,10 +17,10 @@
     that:
       - ((vllm_endpoints | default([])) | map(attribute='provider') | unique | list | length)
         == ((vllm_endpoints | default([])) | map(attribute='provider') | list | length)
-      - "'vllm' not in ((vllm_endpoints | default([])) | map(attribute='provider') | list)"
+      - "'desktop' not in ((vllm_endpoints | default([])) | map(attribute='provider') | list)"
     fail_msg: >-
       vllm_endpoints provider keys must be unique and must not collide with
-      the local 'vllm' provider (duplicate top-level JSON keys would
+      the local 'desktop' provider (duplicate top-level JSON keys would
       silently merge or overwrite)
   when: (opencode_managed | default(false)) | bool
   tags:
@@ -52,7 +52,7 @@
   when:
     - (opencode_managed | default(false)) | bool
     - opencode_magic_context_managed | bool
-    - opencode_magic_context_historian_model.startswith('vllm/')
+    - opencode_magic_context_historian_model.startswith('desktop/')
   tags:
     - config
     - opencode
