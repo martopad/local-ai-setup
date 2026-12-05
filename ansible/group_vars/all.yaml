@@ -413,10 +413,16 @@ target_models:
       tools: true
       context: 243712
     # opencode's view of the same capabilities (input/output are string arrays in
-    # its config schema); keep in step with llama_swap_capabilities above.
+    # its config schema); keep in step with llama_swap_capabilities above. reasoning:
+    # enable_thinking toggles thinking and reasoning_effort takes low|medium|xhigh
+    # (qwen3.8-upstream.jinja, see the variants below).
     opencode_capabilities:
       input: [text, image]
       output: [text]
+      reasoning:
+        supported: true
+        toggle: true
+        effort: [low, medium, xhigh]
     # Template thinking controls (qwen3.8-upstream.jinja): enable_thinking
     # false prefills an empty <think></think> (true non-thinking); otherwise
     # reasoning_effort is low|medium|xhigh (default xhigh) - any other value
@@ -609,6 +615,10 @@ target_models:
     opencode_capabilities:
       input: [text]
       output: [text]
+      reasoning:
+        supported: true
+        toggle: true
+        effort: [low, medium, xhigh]
     # Template thinking controls (qwen3.8-upstream.jinja): enable_thinking
     # false prefills an empty <think></think> (true non-thinking); otherwise
     # reasoning_effort is low|medium|xhigh (default xhigh) - any other value
@@ -672,6 +682,27 @@ target_models:
     proxy: "http://127.0.0.1:${PORT}"
     checkEndpoint: "/health"
     ttl: 1800
+    # opencode's view of the capabilities: --language-model-only drops the vision encoder.
+    # reasoning: the gemma4 chat template reads enable_thinking (a request's
+    # chat_template_kwargs can switch it off; the server default is on) and has no
+    # effort levels.
+    opencode_capabilities:
+      input: [text]
+      output: [text]
+      reasoning:
+        supported: true
+        toggle: true
+    # enable_thinking is a gemma4 chat-template switch (the server default is on, see
+    # --default-chat-template-kwargs); thinking states it explicitly per request.
+    opencode_variants:
+      - id: no-thinking
+        body:
+          chat_template_kwargs:
+            enable_thinking: false
+      - id: thinking
+        body:
+          chat_template_kwargs:
+            enable_thinking: true
     opencode_enabled: true
 
   - id: "gemma-4-31b"
@@ -696,6 +727,24 @@ target_models:
     proxy: "http://127.0.0.1:${PORT}"
     checkEndpoint: "/health"
     ttl: 1800
+    # opencode's view of the capabilities: this entry keeps the vision encoder.
+    opencode_capabilities:
+      input: [text, image]
+      output: [text]
+      reasoning:
+        supported: true
+        toggle: true
+    # enable_thinking is a gemma4 chat-template switch (the server default is on, see
+    # --default-chat-template-kwargs); thinking states it explicitly per request.
+    opencode_variants:
+      - id: no-thinking
+        body:
+          chat_template_kwargs:
+            enable_thinking: false
+      - id: thinking
+        body:
+          chat_template_kwargs:
+            enable_thinking: true
     opencode_enabled: true
 
   # ---------------------------------------------------------------------------
