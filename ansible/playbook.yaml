@@ -34,6 +34,12 @@
     - portage_overlay
     - stuff_overlay
     - llama_swap_install
+    # Two-box gufo pooling (m5ai01 rank0 + m5ai02 rank1 over USB4 RDMA; this branch only). Order contract: this
+    # role's scripts land BEFORE llama_swap, so the rendered cmd_override entry never points at a missing script
+    # (the config entry itself is gated on gufo_tp2_managed in the host_vars; cutover ordering in
+    # docs/tp2-pooling.md). The USB4 RDMA persistence (usb4_rdma role) is a prerequisite for LAUNCH, not for the
+    # role's file deployment.
+    - gufo_tp2
     # DeepSeek V4.1 Flash expert-TP2 pair engine wiring
     # (strix_ds41 role): the prod layer lands the launcher
     # scripts BEFORE llama_swap renders the catalog, so
@@ -51,7 +57,7 @@
 # Root-gated play: the USB4 RDMA persistence layer (DKMS module,
 # modprobe params, tbv0 dummy). Root-side artifacts, so this play
 # runs as root. Cutover invocation (the gate is CLI, mirroring
-# system_base's root-gated tasks; the CLI gate keeps
+# system_base's root-gated tasks; -e gufo_tp2_managed=false keeps
 # play 1's prod-owned file deployment OUT of the root run so the
 # script ownership doesn't drift to root):
 #   ansible-playbook -i ../../site-config/inventory.yaml playbook.yaml \
