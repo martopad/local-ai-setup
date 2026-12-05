@@ -1,0 +1,46 @@
+#!/bin/bash
+# DeepSeek V4.1 Flash TP2 rank1 ({{ inventory_hostname | default('m5ai02') }}) on the strix pool.
+# start / stop / status. Both ranks run the SAME serve binary; rank1 is the
+# detached expert-TP2 worker (no HTTP).
+# Base image: {{ strix_ds41_image }} (ROCm SDK); the DEEPSEEK41 engine + the
+# a345 trellis (linked in) are host-build dirs bind-mounted :ro — no image
+# transfer / no baked artifact.
+# Weights: {{ strix_ds41_model_dir }} (Q2 GGUF + c-u6 overlay + ours-K4/K5 trellis + DSpark)
+set -e
+case "$1" in
+  start)
+    podman rm -f {{ strix_ds41_container_rank1 }} 2>/dev/null || true
+    # append, so a reload never erases the previous run's evidence (e.g. POISON)
+    echo "=== rank1 start $(date '+%F %T')" >> {{ strix_ds41_rank1_log }}
+    nohup podman run --rm --init --net=host \
+      --device /dev/tbstream0 --device /dev/tbstream1 --device /dev/tbstream2 --device /dev/tbstream3 \
+      --device /dev/kfd --device /dev/dri/renderD128 \
+      -v /run/usb4stream-layout.json:/run/usb4stream-layout.json:ro \
+      --name {{ strix_ds41_container_rank1 }} \
+      -v {{ strix_ds41_model_dir }}:/models:ro \
+      -v {{ strix_ds41_engine_build_dir }}:/build/strix-engine-lab/build:ro \
+      -v {{ strix_ds41_prepared_root }}:/prepared:ro \
+      -e STRIX_DS41_OVERLAY={{ strix_ds41_overlay }} -e STRIX_DS41_CB4={{ strix_ds41_cb4 }} \
+      -e STRIX_DS41_TRELLIS={{ strix_ds41_trellis }} -e STRIX_DS41_TRELLIS_MIX=head={{ strix_ds41_trellis_mix_head }} \
+      -e STRIX_DS41_TRELLIS_SITES={{ strix_ds41_trellis_sites }} -e STRIX_DS41_TRELLIS_DENSE_FULL={{ strix_ds41_trellis_dense_full }} -e STRIX_DS41_TRELLIS_HEADOUT={{ strix_ds41_trellis_headout }} \
+      -e STRIX_DS41_PREPARED_ROOT=/prepared \
+      {{ strix_ds41_image }} \
+      {{ strix_ds41_bin_serve }} \
+      {{ strix_ds41_main_model }} --rank 1 --transport {{ strix_ds41_transport }} --profile {{ strix_ds41_profile }} \
+      --context {{ strix_ds41_context }} --slots {{ strix_ds41_slots }} \
+      --prefill-path {{ strix_ds41_prefill_path }} --prefill-rows {{ strix_ds41_prefill_rows }} \
+      --prefix-cache-mb {{ strix_ds41_prefix_cache_mb }} \
+      --prefix-reserve-mb {{ strix_ds41_prefix_reserve_mb }} \
+      --connect-timeout {{ strix_ds41_connect_timeout }} --peer-timeout {{ strix_ds41_peer_timeout }} \
+      >> {{ strix_ds41_rank1_log }} 2>&1 &
+    echo "rank1 started"
+    ;;
+  stop)
+    podman rm -f {{ strix_ds41_container_rank1 }} 2>/dev/null || true
+    echo "rank1 stopped"
+    ;;
+  status)
+    podman ps --filter name={{ strix_ds41_container_rank1 }} --format "{% raw %}{{.Names}}: {{.Status}}{% endraw %}"
+    tail -3 {{ strix_ds41_rank1_log }} 2>/dev/null
+    ;;
+esac

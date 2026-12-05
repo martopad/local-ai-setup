@@ -1,0 +1,118 @@
+#!/bin/bash
+# llama-swap launcher, containerized DeepSeek V4.1 Flash pair ({{ strix_ds41_image }}
+# on this box + {{ strix_ds41_peer_host }}, USB4 STREAM transport, /dev/tbstream0-3).
+# rank0 serves HTTP on {{ strix_ds41_peer_host }}-independent loopback via the
+# llama-swap-assigned ${PORT} (serve --http-port ${PORT}). Mirrors mm31-swap.sh;
+# the DS41 differences: the serve takes the main model FILE (not the dir — the
+# resolver auto-discovers the overlay/trellis/drafter from that dir), the
+# production-identity env is pinned, the rank-local prepared expert pack is
+# bind-mounted, and the DSpark drafter is auto-enabled from the model dir.
+#
+# Rendered into /home/prod/strix-ds41-swap.sh on the rank0 host (strix_ds41
+# role); invoked by llama-swap as prod.
+#
+#   run PORT : stop stale pair, start rank1 on {{ strix_ds41_peer_host }} (prod podman
+#              over SSH), exec rank0 in foreground on this box (prod podman)
+#   stop     : stop both ranks
+#   status   : show both
+#
+# Serve CLI: strix-deepseek41-serve MODEL.gguf --rank 0 --transport usb4auto
+# --profile default (the exact production config). rank0 runs foreground with
+# --rm --init so llama-swap's SIGTERM/cmdStop semantics stay clean (same
+# contract as mm31-swap.sh).
+#
+# PREREQ: both boxes boot the strix-qualified kernel
+# ({{ strix_ds41_release }}) and the /home/prod/models/ds41 layout is in place
+# (DeepSeek-V4.1-Flash-1017-Q2.gguf + c-u6.gguf + ours-K4/ + ours-K5/ +
+# DeepSeek-V4.1-Flash-1017-DSpark-MXFP4.gguf + aux/). The DEEPSEEK41 engine
+# ({{ strix_ds41_engine_build_dir }}) is built out-of-band on this box +
+# bind-mounted :ro — not part of the image.
+set -euo pipefail
+exec > >(tee -a "$HOME/ds41-swap.log") 2>&1
+echo "=== ds41-swap $(date '+%F %T') args: $*"
+
+SSH_M502="ssh -i {{ strix_ds41_peer_ssh_key }} -o BatchMode=yes -o ConnectTimeout=5 {{ strix_ds41_peer_user }}@{{ strix_ds41_peer_host }}"
+RANK1() { $SSH_M502 "{{ strix_ds41_peer_launcher }} $1"; }
+
+IMAGE="{{ strix_ds41_image }}"
+BIN="{{ strix_ds41_bin_serve }}"
+MAIN="{{ strix_ds41_main_model }}"
+# Engine build dir + the rank-local prepared expert pack are bind-mounted
+# :ro at the in-container paths the serve expects.
+COMMON="--device /dev/tbstream0 --device /dev/tbstream1 --device /dev/tbstream2 --device /dev/tbstream3 --device /dev/kfd --device /dev/dri/renderD128 -v /run/usb4stream-layout.json:/run/usb4stream-layout.json:ro -v {{ strix_ds41_model_dir }}:/models:ro -v {{ strix_ds41_engine_build_dir }}:/build/strix-engine-lab/build:ro -v {{ strix_ds41_prepared_root }}:/prepared:ro"
+# The production identity (both ranks must match): the dense-U6 overlay + the
+# mix-B trellis attention (ours-K4 every dense site, ours-K5 head) + the
+# prepared expert pack + the DSpark drafter (auto from the model dir).
+IDENV="-e STRIX_DS41_OVERLAY={{ strix_ds41_overlay }} -e STRIX_DS41_CB4={{ strix_ds41_cb4 }} \
+ -e STRIX_DS41_TRELLIS={{ strix_ds41_trellis }} -e STRIX_DS41_TRELLIS_MIX=head={{ strix_ds41_trellis_mix_head }} \
+ -e STRIX_DS41_TRELLIS_SITES={{ strix_ds41_trellis_sites }} -e STRIX_DS41_TRELLIS_DENSE_FULL={{ strix_ds41_trellis_dense_full }} -e STRIX_DS41_TRELLIS_HEADOUT={{ strix_ds41_trellis_headout }} \
+ -e STRIX_DS41_PREPARED_ROOT=/prepared"
+
+# run and stop are serialized: llama-swap marks the model Stopped as soon as
+# rank0's podman client exits, while the previous cmdStop may still be removing
+# rank1. Without the lock, a new `run` can start a pair whose rank1 the old stop
+# then deletes (rank0 then waits for its peer and POISONs). `status` is lock-free.
+LOCK="$HOME/.ds41-swap.lock"
+take_lock() {
+  exec 9>"$LOCK"
+  flock -w 600 9 || { echo "ds41-swap: lock still held after 600 s"; exit 1; }
+}
+
+# Both rank containers gone? Containers, not processes: `pgrep -x
+# strix-deepseek41-serve` never matched (the comm is truncated to 15 chars), so
+# the old wait loop never waited. Over ssh, rc 1 = gone, 0 = still there,
+# 255 = ssh failed (unknown, so keep waiting).
+ranks_gone() {
+  podman container exists {{ strix_ds41_container_rank0 }} && return 1
+  local rc=0
+  $SSH_M502 "podman container exists {{ strix_ds41_container_rank1 }}" || rc=$?
+  [ "$rc" -eq 1 ]
+}
+
+stop_all() {
+  echo "ds41-swap: stopping both ranks"
+  podman stop -t 30 --ignore {{ strix_ds41_container_rank0 }} 2>/dev/null || true
+  RANK1 stop 2>/dev/null || true
+  for _ in $(seq 1 60); do
+    if ranks_gone; then
+      echo "ds41-swap: both ranks gone"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "ds41-swap: WARNING: a rank container still exists after 60 s"
+}
+
+case "${1:-run}" in
+  run)
+    PORT="${2:?usage: ds41-swap.sh run PORT}"
+    take_lock
+    stop_all
+    # Remove any stale rank0 container (e.g. a non-`--rm` manual bring-up left
+    # an exited container holding the name; the `--rm` auto-remove only
+    # covers launcher-started containers). Same contract as the rank1
+    # launcher's `podman rm -f`.
+    podman rm -f {{ strix_ds41_container_rank0 }} 2>/dev/null || true
+    RANK1 start
+    sleep {{ strix_ds41_rank1_load_wait_s }}   # rank1 model load (the 389G layout loads slower than mm31)
+    flock -u 9; exec 9>&-   # release before rank0 runs in the foreground (a later stop must not wait on it)
+    exec podman run --rm --init --net=host $COMMON $IDENV \
+      --name {{ strix_ds41_container_rank0 }} \
+      "$IMAGE" "$BIN" "$MAIN" --rank 0 --transport {{ strix_ds41_transport }} --profile {{ strix_ds41_profile }} \
+      --http-port "${PORT}" --context {{ strix_ds41_context }} --slots {{ strix_ds41_slots }} \
+      --prefill-path {{ strix_ds41_prefill_path }} --prefill-rows {{ strix_ds41_prefill_rows }} \
+      --prefix-cache-mb {{ strix_ds41_prefix_cache_mb }} \
+      --prefix-reserve-mb {{ strix_ds41_prefix_reserve_mb }} \
+      --connect-timeout {{ strix_ds41_connect_timeout }} --peer-timeout {{ strix_ds41_peer_timeout }} \
+      </dev/null
+    ;;
+  stop)
+    take_lock
+    stop_all
+    echo "ds41-swap: pair stopped"
+    ;;
+  status)
+    podman ps -a --filter name={{ strix_ds41_container_rank0 }} --format "{% raw %}{{.Names}}: {{.Status}}{% endraw %}"
+    RANK1 status
+    ;;
+esac

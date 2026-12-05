@@ -1,0 +1,93 @@
+---
+# ds41-guard deployment (gate: ds41_guard_managed; rank0 host only).
+# User-scope files belong to the service user; root runs skip everything
+# (same contract as the llama_swap role).
+- name: Create ds41-guard directories
+  file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - "{{ ds41_guard_dir }}/ds41_guard"
+    - "{{ ds41_guard_dir }}/logs"
+    - /home/{{ ds41_guard_user }}/.config/systemd/user
+  when: &gate
+    - (ds41_guard_managed | default(false)) | bool
+    - (ansible_user_id | default('prod')) | string == ds41_guard_user | string
+
+# The guard's code is github.com/martopad/ds41-guard, fetched at the pinned tag on the controller (the
+# model host needs no GitHub access) and copied from there.
+- name: Fetch ds41-guard at the pinned version
+  git:
+    repo: "{{ ds41_guard_repo }}"
+    dest: "{{ ds41_guard_src }}"
+    version: "{{ ds41_guard_version }}"
+    depth: 1
+    force: true
+  delegate_to: localhost
+  become: false
+  when: *gate
+
+- name: Deploy the ds41_guard package
+  copy:
+    src: "{{ item }}"
+    dest: "{{ ds41_guard_dir }}/ds41_guard/"
+    mode: '0644'
+  with_fileglob:
+    - "{{ ds41_guard_src }}/ds41_guard/*.py"
+  when: *gate
+  notify: restart ds41-guard
+
+# The package is stdlib-only (continuations use the engine's /tokenize; there is
+# no local template since 2026-11-24). Remove modules and files that are no longer
+# in the source tree, so a renamed or deleted module can't shadow the new code.
+- name: Find deployed ds41_guard modules
+  find:
+    paths: "{{ ds41_guard_dir }}/ds41_guard"
+    patterns: "*.py"
+  register: ds41_guard_deployed
+  when: *gate
+
+- name: Remove stale ds41_guard modules
+  file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ ds41_guard_deployed.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when:
+    - (ds41_guard_managed | default(false)) | bool
+    - (ansible_user_id | default('prod')) | string == ds41_guard_user | string
+    - (item.path | basename) not in (query('fileglob', ds41_guard_src ~ '/ds41_guard/*.py') | map('basename') | list)
+  notify: restart ds41-guard
+
+- name: Remove the retired local chat template
+  file:
+    path: "{{ ds41_guard_dir }}/templates"
+    state: absent
+  when: *gate
+
+- name: Deploy ds41-guard config
+  template:
+    src: config.json.j2
+    dest: "{{ ds41_guard_dir }}/config.json"
+    mode: '0644'
+  when: *gate
+  notify: restart ds41-guard
+
+- name: Deploy ds41-guard systemd user unit
+  template:
+    src: ds41-guard.service.j2
+    dest: /home/{{ ds41_guard_user }}/.config/systemd/user/ds41-guard.service
+    mode: '0644'
+  when: *gate
+  notify: restart ds41-guard
+
+- name: Enable and start ds41-guard
+  systemd:
+    name: ds41-guard
+    enabled: yes
+    state: started
+    daemon_reload: yes
+    scope: user
+  when: *gate

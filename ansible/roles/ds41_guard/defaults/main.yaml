@@ -1,0 +1,15 @@
+# ds41-guard: loop guard in front of the DS41 strix engine (gate: ds41_guard_managed).
+# Source: github.com/martopad/ds41-guard, fetched at ds41_guard_version. Runs as an always-on systemd user unit on the
+# rank0 host; llama-swap's DS41 entry proxies to it, and it forwards to the
+# engine. Rollback: point the DS41 entry's proxy back at the engine port.
+ds41_guard_managed: false
+ds41_guard_repo: "https://github.com/martopad/ds41-guard.git"
+ds41_guard_version: "v0.4.10"
+ds41_guard_src: "{{ lookup('env', 'HOME') }}/.cache/ds41-guard"   # on the controller
+ds41_guard_user: prod
+ds41_guard_dir: /home/{{ ds41_guard_user }}/ds41-guard
+ds41_guard_python: /usr/bin/python3
+ds41_guard_listen_port: 5900
+ds41_guard_upstream: http://127.0.0.1:5899  # keep outside llama-swap's ${PORT} range
+# Extra keys merged over ds41_guard/config.py DEFAULTS (budgets, thresholds, ...)
+ds41_guard_config: {}

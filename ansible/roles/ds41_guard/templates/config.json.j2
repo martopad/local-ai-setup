@@ -1,0 +1,4 @@
+{{ ({"listen_host": "127.0.0.1",
+     "listen_port": ds41_guard_listen_port,
+     "upstream": ds41_guard_upstream,
+     "log_dir": ds41_guard_dir ~ "/logs"} | combine(ds41_guard_config)) | to_nice_json }}

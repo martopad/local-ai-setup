@@ -1,0 +1,8 @@
+---
+- name: restart ds41-guard
+  systemd:
+    name: ds41-guard
+    state: restarted
+    daemon_reload: yes
+    scope: user
+  become: false

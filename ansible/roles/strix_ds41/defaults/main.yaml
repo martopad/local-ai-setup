@@ -1,0 +1,150 @@
+# Strix DeepSeek V4.1 Flash pair engine wiring (gate: strix_ds41_managed).
+#
+# Formalizes the out-of-band DS41 bring-up into the repo, mirroring the
+# strix_mm31 role: the launcher scripts the llama-swap catalog's DS41
+# cmd_override references (/home/prod/strix-ds41-swap.sh on the rank0 host,
+# /home/prod/strix-ds41-rank1.sh on the rank1 host), the shared /dev/tbstream
+# udev perms rule, and the GRUB_DEFAULT pin that keeps the pool on the
+# strix-qualified lab kernel.
+#
+# DS41 specifics (the expert-TP2 "one 256 GB machine" model):
+#   * the serve takes the main model FILE (not the dir): the resolver
+#     auto-discovers the overlay/trellis/drafter from that file's dir; the
+#     production identity is pinned via the STRIX_DS41_* env (see below).
+#   * rank0 runs the SERVE binary (HTTP + orchestrator); rank1 runs the
+#     SERVE binary with --rank 1 (the expert-TP2 decode worker; both ranks
+#     run the serve binary, so the control exchange's plan-constant
+#     check passes).
+#   * the DEEPSEEK41 engine + the a345 trellis are built OUT-OF-BAND on each
+#     box as prod (a bind-mount podman build against the local mm31 base,
+#     which carries the ROCm SDK) and the host dirs are bind-mounted read-
+#     only into the container — NOT baked into a container image and NOT
+#     transferred (user decision 2026-11-21; see the strix-mm31 base note).
+#   * weights = the Q2 GGUF (365.7G) + the DSpark drafter + the c-u6 dense
+#     overlay + the ours-K4/K5 trellis packs, ~389G/node; the expert-TP2
+#     layout genuinely needs BOTH 128 GB nodes (~71.3 GiB resident
+#     experts/rank).
+#
+# Gate off = role is inert (both layers).
+strix_ds41_managed: false
+
+# Which side of the pair this host is: rank0 (orchestrator + HTTP) or
+# rank1 (detached worker).
+strix_ds41_pair_role: none
+
+# The pair needs the strix-qualified lab kernel for the USB4 STREAM
+# transport (tbstream ring allocation). Keep this pin in lockstep
+# with the kernel the other pair engines boot.
+strix_ds41_release: "7.3.0-rc5-strix-gpu-bosgame-20261111c"
+strix_ds41_grub_default: "Advanced options for Gentoo GNU/Linux>Gentoo GNU/Linux, with Linux 7.3.0-rc5-strix-gpu-bosgame-20261111c"
+
+# Engine base image + in-container binary. The mm31 base carries the ROCm
+# SDK; the DEEPSEEK41 engine (built out-of-band on this box) is
+# host-bind-mounted read-only at the path the serve binary expects, so no
+# image transfer / no baked artifact. The static trellis lib is already
+# linked into the serve binary (libstrix_trellis.a), so only the engine
+# build dir is mounted.
+strix_ds41_image: "localhost/strix-mm31:gfx1151-upstream"
+strix_ds41_bin_serve: "/build/strix-engine-lab/build/strix-deepseek41-serve"
+# The host-side engine build dir (bind-mounted :ro into the container at
+# the same path the serve binary expects; the DS41 serve + tokenize live in
+# it).
+#
+# Engine pin: hyukudan/strix-halo-engine-lab db589bf6 (2026-11-25, CI green),
+# built in /home/prod/strix-engine-lab-next on both boxes by
+# ~/ds41-bindmount-build-next.sh (trellis a34516bf, same flags as
+# upstream's scripts/pair/ds41-pair). It adds DS41 temperature sampling on
+# the pair (#966, DSpark stays lossless); a request without temperature
+# still decodes greedy. ROLLBACK: the previous pin 02b7e3e0 is still built
+# in /home/prod/strix-engine-lab/build: set this back and re-run the role.
+strix_ds41_engine_build_dir: "/home/prod/strix-engine-lab-next/build"
+
+# The main model FILE (the serve resolver's root; the overlay/trellis/drafter
+# are auto-discovered from its dir + pinned by the STRIX_DS41_* env below).
+strix_ds41_main_model: "/models/DeepSeek-V4.1-Flash-1017-Q2.gguf"
+
+# The production identity env (both ranks must match): the dense-U6 overlay +
+# the mix-B trellis attention (ours-K4 every dense site, ours-K5 head) + the
+# DSpark drafter (auto from the model dir when the draft + its vocab are
+# found). Mirrors the ds41-pair production_env() — the exact production
+# default set. All are the ":ro"-mounted /models paths inside the container.
+strix_ds41_overlay: "/models/c-u6.gguf"
+strix_ds41_trellis: "/models/ours-K4"
+strix_ds41_trellis_mix_head: "/models/ours-K5"
+strix_ds41_trellis_sites: "all"
+strix_ds41_trellis_dense_full: "1"
+strix_ds41_trellis_headout: "1"
+strix_ds41_cb4: "1"
+
+# Rank-local prepared expert pack (built once per node by
+# strix-ds41-prepare-load; bind-mounted :ro at /prepared + pointed at via
+# STRIX_DS41_PREPARED_ROOT; faster startup, same bits). Each box holds its
+# own rank dir (rank0-tp-dup-* / rank1-tp-dup-*).
+strix_ds41_prepared_root: "/home/prod/.cache/strix/ds41-prepared"
+
+# Serve config (the verified 512K two-node recipe — the top of the qualified
+# two-node range; see the context-ceiling note). rank0 binds the llama-swap-
+# assigned ${PORT} via --http-port (the router proxies it); the rank1 worker
+# does not serve HTTP.
+strix_ds41_profile: "default"
+strix_ds41_transport: "usb4auto"
+strix_ds41_context: 524288
+strix_ds41_slots: 2
+strix_ds41_prefill_path: "device"
+strix_ds41_prefill_rows: "auto"
+# Bounded agent prefix retention (strix-deepseek41-serve). The engine default
+# (--cache-profile agent) caps the prefix cache at 512 MiB/rank, which cannot
+# hold a large multi-turn agent conversation, so every turn re-prefills most
+# of the context (the ~5-min TTFT on a ~333K-token session). Raise the host
+# prefix-cache ceiling so the stable conversation prefix is retained across
+# turns and subsequent turns prefill only the new tail. The cache is an LRU
+# byte budget (prefix_bytes = M << 20); the resumable per-token state is
+# ~0.9-1.6 KB (compressed KV 890 B + drafter + block overhead), so 500K
+# tokens need ~0.5-0.8 GB/rank.
+# Host-side (does not compete with the iGPU prefill workspace).
+# `--prefix-cache-mb` requires `--prefill-path device` (already set above).
+# NOTE: the engine's host lease caps this at min(requested, 1024) MiB
+# (include/strix/deepseek41_cache_lease.hpp), so 4096 acts as 1024: room for
+# roughly one 500K or two ~300K sessions, not the "5x headroom" assumed earlier.
+# Two concurrent long sessions can evict each other; the disk tier
+# (--prefix-cache-dir) is the lever if that shows up in cached_tokens.
+strix_ds41_prefix_cache_mb: 4096
+# Memory the engine keeps free before admitting a prefix capture. A capture is
+# admitted only if MemAvailable - reserve >= predicted, where predicted is the
+# host budget (1 GiB) plus the state (about 1.15-1.4 GB in practice). With the
+# pair loaded, MemAvailable is only ~9.2 GiB per box, so the engine default of
+# 8192 left ~1 GiB and bypassed EVERY capture (2026-11-24: cached_tokens 0 on
+# exact repeats at 19.5K-108K tokens). 4096 admits captures and still leaves
+# >= ~3.5 GiB free during one.
+strix_ds41_prefix_reserve_mb: 4096
+# Peer handshake windows (raised from the engine 60s default: the 389G
+# expert-TP2 rank load is slower than mm31's ~47 s, so both ranks open the
+# USB4 streams within this window or the first to start POISONs).
+strix_ds41_connect_timeout: 300
+strix_ds41_peer_timeout: 300
+
+# Model: DeepSeek V4.1 Flash Q2 GGUF + the c-u6 overlay + the ours-K4/K5
+# trellis packs + the DSpark drafter, host-side weights dir (byte-verified
+# against the pinned SHA256SUMS at fetch). (The launchers pass no --model-id,
+# so the engine reports its built-in "deepseek-v4.1-flash"; the unused
+# strix_ds41_model_id variable was removed 2026-11-24.)
+strix_ds41_model_dir: "/home/prod/models/ds41"
+
+# The orchestrator sleeps this long after starting rank1, before rank0's
+# hello handshake (the 389G expert-TP2 rank1 load is slower than mm31's ~47 s).
+strix_ds41_rank1_load_wait_s: 90
+
+# Container names (rank0 also feeds the llama-swap service unit's ExecStopPost
+# safety net via the catalog's container_name).
+strix_ds41_container_rank0: "strix-ds41-rank0"
+strix_ds41_container_rank1: "strix-ds41-rank1"
+
+# rank0 -> rank1 orchestration (only the rank0 host uses these):
+# prod-SSH with a key-only credential (the key file itself is out-of-band;
+# only its path is managed here).
+strix_ds41_peer_host: "192.0.2.64"
+strix_ds41_peer_user: "prod"
+strix_ds41_peer_ssh_key: "/home/prod/.ssh/id_ed25519_m5ai02"
+strix_ds41_peer_launcher: "/home/prod/strix-ds41-rank1.sh"
+# rank1 log (the detached nohup target + status tail).
+strix_ds41_rank1_log: "/home/prod/strix-ds41-rank1.log"
