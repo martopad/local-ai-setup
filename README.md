@@ -1,7 +1,7 @@
 # Local coding models behind llama-swap (rootless Podman + systemd + Ansible)
 
 Deploys local LLM backends as one OpenAI-compatible endpoint (llama-swap on `:8000`) for use with
-[opencode](https://opencode.ai). The main target is a two-box AMD Strix Halo pool over USB4;
+[opencode](https://opencode.ai). The main target is a two-box AMD Strix Halo pool serving DeepSeek V4.1 Flash over USB4;
 a desktop GPU box serves Qwen3.8.
 
 > The Gufo (llama.cpp-derived) TP2 pooling that came first is retired: see `docs/tp2-pooling.md`. Its role lives on the
@@ -26,12 +26,13 @@ playbook stops at start-up with a hint if it was run without one. `docs/ssh-conf
 
 | Model | Status | Where |
 |---|---|---|
+| DeepSeek V4.1 Flash (DS41) on the two-box Strix Halo pool (strix engine, expert-TP2 over USB4) behind `ds41-guard` | **supported** | `ansible/roles/strix_ds41`, `ansible/roles/ds41_guard`, `docs/ds41.md` |
 | Qwen3.8 27B on the desktop GPU (SGLang with MTP): Swift 1.5 (default) and the Gittensor build | supported | `ansible/group_vars/all.yaml`, `host_vars/localhost.yaml` |
-| DeepSeek V4.1 Flash (DS41) pair | experimental | branch `experimental/ds41` |
+| GLM-5.3-Flash pair | experimental | branch `experimental/glm` |
 | MiniMax M3.1 Flash (MM31) pair | experimental | branch `experimental/mm31` |
 
-The experimental branches are built on `main` and are not maintained to the same standard; `docs/experimental-ds41.md`
-and `docs/experimental-mm31.md` on them say what each contains.
+The experimental branches are not maintained to the same standard. They were built on an earlier `main`, so they do
+not merge onto the current one without a rebase.
 
 Companion repositories (each with its own tests and releases): `opencode-quirk-guard` (an opencode plugin with
 workarounds for Qwen), `ds41-guard` (the DS41 loop guard) and `opencode-pod` (the rootless podman sandbox for
