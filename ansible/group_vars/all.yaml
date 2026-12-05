@@ -228,18 +228,13 @@ target_models:
   # limit_output: max tokens requested in a single model response. With
   # the current opencode schema it is independent of limit.context.
   # ---------------------------------------------------------------------------
-  # UPDATE 2026-12-05: both Qwen entries below now skip the vision tower with
-  # --json-model-override-args '{"language_model_only":true}' (SGLang's own
-  # --language-model-only rejects Qwen3_5ForConditionalGeneration, but the model
-  # config switch it sets is honoured). That frees ~0.9 GB, so the pool grew by
-  # ~34K tokens and the window could go to the model's native 262144. Image
-  # input is therefore rejected (capabilities.in is text only). Greedy text is
-  # not bit-identical to the vision-loaded model (near-tie token flips); code
-  # output and needle recall were identical. The pool/CTX numbers quoted in the
-  # calibration notes below predate this change. With the vision tower skipped and
-  # HiCache on, the gittensor entry boots at max_total_num_tokens=276514, so CTX is
-  # the model's native 262144; a 198K prefill plus a concurrent 38K request peaked
-  # with ~2.9 GB free (2026-12-05).
+  # VISION: the two Qwen entries differ. The Swift entry below skips the vision
+  # tower with --json-model-override-args '{"language_model_only":true}'
+  # (SGLang's own --language-model-only rejects Qwen3_5ForConditionalGeneration,
+  # but the model config switch it sets is honoured): that frees ~0.9 GB, so it
+  # is text only and its window is sized on the smaller footprint. The Gittensor
+  # entry keeps the vision tower and accepts image input. Both llama_swap_capabilities
+  # and opencode_capabilities say so, and must change together with the flag.
   #
   # Qwen3.8 27B Gittensor MTP (NVFP4 + grafted MTP head), text+image.
   # SGLang v0.5.23 (localhost/sglang-rtx5090-mtp:0.5.23) with the k1 patches
@@ -296,7 +291,7 @@ target_models:
   - id: "qwen3.8-27b-text"
     name: "Qwen3.8 27B Gittensor MTP"
     opencode_name: "Qwen3.8 27B Gittensor MTP"
-    max_model_len: 262144
+    max_model_len: 243712
     limit_output: 16384
     container_name: "sglang-qwen38-27b-text"
     cmd_block: |
@@ -345,7 +340,7 @@ target_models:
           MEM_FRACTION=0.835
           EST_POOL=$(python3 -c "import sys; f,t,s=map(float,sys.argv[1:]); print(int((f*t-15700-100-74.8125*(s+1)-12)*1024/34))" "$MEM_FRACTION" "$TOTAL" "$MAMBA_SLOTS")
 
-          CTX=262144
+          CTX=243712
 
           if [ "$CTX" -lt 8192 ]; then
             echo "Insufficient GPU memory for SGLang: estimated KV pool $EST_POOL tokens" >&2
@@ -363,7 +358,6 @@ target_models:
             sglang serve
             "$MODEL"
             --model-type llm
-            --json-model-override-args "{\"language_model_only\":true}"
             --served-model-name qwen3.8-27b
             --chat-template "$SERVE_ROOT/templates/qwen3.8-upstream.jinja"
             --context-length "$CTX"
@@ -413,10 +407,16 @@ target_models:
     llama_swap_capabilities:
       in:
         - text
+        - image
       out:
         - text
       tools: true
-      context: 262144
+      context: 243712
+    # opencode's view of the same capabilities (input/output are string arrays in
+    # its config schema); keep in step with llama_swap_capabilities above.
+    opencode_capabilities:
+      input: [text, image]
+      output: [text]
     # Template thinking controls (qwen3.8-upstream.jinja): enable_thinking
     # false prefills an empty <think></think> (true non-thinking); otherwise
     # reasoning_effort is low|medium|xhigh (default xhigh) - any other value
@@ -604,6 +604,11 @@ target_models:
         - text
       tools: true
       context: 227328
+    # opencode's view of the same capabilities (vision tower skipped: no image
+    # input); keep in step with llama_swap_capabilities above.
+    opencode_capabilities:
+      input: [text]
+      output: [text]
     # Template thinking controls (qwen3.8-upstream.jinja): enable_thinking
     # false prefills an empty <think></think> (true non-thinking); otherwise
     # reasoning_effort is low|medium|xhigh (default xhigh) - any other value

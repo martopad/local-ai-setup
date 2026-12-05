@@ -625,9 +625,10 @@ historian at the other entry would swap models on every request. The historian f
 `opencode_magic_context_historian_variant` override it), and the role refuses to deploy a variant the model does not have.
 Restart opencode after any catalog change.
 
-Both Qwen entries skip the vision tower (`language_model_only`), so they are text only and
-the Swift entry's window is 227,328 tokens against 262,144 for the Gittensor build. The
-reasons, the measurements behind the choice and the memory settings are in the comments of
+The Swift entry skips the vision tower (`language_model_only`), so it is text only and its window
+is 227,328 tokens. The Gittensor entry keeps the vision tower: it accepts image input, with a window
+of 243,712 tokens. The `opencode_capabilities` of each entry say so (and match `llama_swap_capabilities`).
+The reasons, the measurements behind the choice and the memory settings are in the comments of
 `ansible/group_vars/all.yaml`.
 
 A CPU historian was tried and dropped (2026-11-24). Generation is
