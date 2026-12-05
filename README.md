@@ -618,12 +618,12 @@ them: Context Analysis, Token Monitor, Tokenscope.
 The historian summarizes a chunk of conversation and emits a short compartment:
 prefill-heavy, generation-light. It runs on the resident GPU model
 (`vllm/qwen3.8-27b-swift-text`, the default, variant `no-thinking` or `historian`,
-set in `~/.config/opencode/magic-context.jsonc`), since that model is already loaded and
+deployed by the opencode role to `~/.config/cortexkit/magic-context.jsonc`), since that model is already loaded and
 summarisation needs no reasoning. The historian's model id must always match the model
 the main session uses: the two Qwen entries share one exclusive GPU group, so pointing the
-historian at the other entry would swap models on every request. If you switch the default
-back to `vllm/qwen3.8-27b-text` (the Gittensor build), change the historian id with it, and
-restart opencode after any catalog change.
+historian at the other entry would swap models on every request. The historian follows `opencode_default_model` (`opencode_magic_context_historian_model` and
+`opencode_magic_context_historian_variant` override it), and the role refuses to deploy a variant the model does not have.
+Restart opencode after any catalog change.
 
 Both Qwen entries skip the vision tower (`language_model_only`), so they are text only and
 the Swift entry's window is 227,328 tokens against 262,144 for the Gittensor build. The

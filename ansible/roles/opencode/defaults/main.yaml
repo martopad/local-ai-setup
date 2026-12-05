@@ -24,3 +24,13 @@ opencode_restart_on_change: true
 # Installed from the pinned tag when opencode_sandbox_managed is true (host_vars).
 opencode_pod_repo: "https://github.com/martopad/opencode-pod.git"
 opencode_pod_version: "v0.1.0"
+
+# opencode-magic-context (the @cortexkit/opencode-magic-context plugin, listed in opencode_plugins): its config file
+# ~/.config/cortexkit/magic-context.jsonc is deployed with the role. The historian (the background summariser) runs on
+# the DEFAULT model with a no-thinking variant: it has to be the same model the main session uses, because the models
+# share one exclusive GPU group and a different id would swap models on every request.
+opencode_magic_context_managed: true
+opencode_magic_context_historian_model: "{{ opencode_default_model }}"
+# a variant of that model in the opencode catalog (opencode_variants): no thinking, and request priority -1 so the
+# SGLang prefix cache evicts the historian's one-off prompts before the main session's prefix
+opencode_magic_context_historian_variant: "historian"

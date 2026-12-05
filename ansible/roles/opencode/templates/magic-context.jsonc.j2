@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cortexkit/magic-context/master/assets/magic-context.schema.json",
+  "enabled": true,
+  "historian": {
+    // Historian agents always run with zero tools and locked permissions
+    // (allowedTools: [], lockPermissions: true in the plugin), so no
+    // tools/permission overrides are needed. historian.opencode accepts only
+    // model, fallback_models and variant.
+    "opencode": {
+      // The historian runs on the default model with the "{{ opencode_magic_context_historian_variant }}" variant
+      // (no thinking, request priority -1 so SGLang, with
+      // --radix-eviction-policy priority, evicts the historian's prompts
+      // before the main session's cached prefix).
+      // Must always be the same model the main session uses (shared exclusive
+      // GPU group): a different id would swap models on every request.
+      "model": "{{ opencode_magic_context_historian_model }}",
+      "variant": "{{ opencode_magic_context_historian_variant }}"
+    }
+  }
+}

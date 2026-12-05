@@ -37,6 +37,50 @@
     - config
     - opencode
 
+# opencode-magic-context: the plugin itself is in opencode_plugins (rendered into opencode.jsonc); its config lives
+# in ~/.config/cortexkit/. The historian model/variant must exist in the catalog the opencode config renders.
+- name: Assert the magic-context historian variant exists on its model
+  ansible.builtin.assert:
+    that:
+      - >-
+        (((llama_swap_models | default(target_models)) | selectattr('id', 'equalto', opencode_magic_context_historian_model.split('/')[1]) | list)
+        | map(attribute='opencode_variants', default=[]) | flatten | map(attribute='id') | list)
+        is contains(opencode_magic_context_historian_variant)
+    fail_msg: >-
+      {{ opencode_magic_context_historian_model }} has no opencode variant
+      "{{ opencode_magic_context_historian_variant }}" in the catalog (opencode_variants)
+  when:
+    - (opencode_managed | default(false)) | bool
+    - opencode_magic_context_managed | bool
+    - opencode_magic_context_historian_model.startswith('vllm/')
+  tags:
+    - config
+    - opencode
+    - opencode_magic_context
+
+- name: Ensure the cortexkit config directory exists
+  file:
+    path: "{{ ansible_user_dir }}/.config/cortexkit"
+    state: directory
+    mode: '0755'
+  when: (opencode_managed | default(false)) | bool and (opencode_magic_context_managed | bool)
+  tags:
+    - config
+    - opencode
+    - opencode_magic_context
+
+- name: Deploy the opencode-magic-context config
+  template:
+    src: magic-context.jsonc.j2
+    dest: "{{ ansible_user_dir }}/.config/cortexkit/magic-context.jsonc"
+    mode: '0644'
+  when: (opencode_managed | default(false)) | bool and (opencode_magic_context_managed | bool)
+  notify: Restart the opencode background service
+  tags:
+    - config
+    - opencode
+    - opencode_magic_context
+
 # opencode itself at the pinned version (defaults: opencode_version). Installed with npm under ~/.local, as the
 # original manual install was; only when the installed version differs.
 - name: Read the installed opencode version
