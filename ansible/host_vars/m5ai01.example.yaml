@@ -98,11 +98,30 @@ llama_swap_linger: false    # linger was enabled once (root, bootstrap);
 # gpu_podman_flags override is needed on this host.
 
 llama_swap_models:
+  # RESIDENT ENGINE: DeepSeek-V4.1-Flash, expert-TP2 over USB4 STREAM on the strix lab kernel (both
+  #    boxes). The orchestrator launcher is rendered by the strix_ds41 role: strix-ds41-swap.sh starts rank1
+  #    on the peer over prod-SSH and runs rank0 in the foreground on ${PORT}, so llama-swap's load/stop
+  #    semantics stay clean. llama-swap proxies to ds41-guard (:5900, the ds41_guard role), which forwards
+  #    to the engine on :5899 (outside llama-swap's ${PORT} range). container_name grows the service unit's
+  #    ExecStopPost safety net.
+  #    ttl 0: the pair never unloads on idle (a cold load takes ~440 s and the ~389 GB/node of weights make the
+  #    pool single-purpose); unloadTimeout 60 bounds a stop.
+  - id: deepseek-v4.1-flash-tp2
+    name: "DeepSeek-V4.1-Flash TP2 (Q2 GGUF + c-u6 + K4/K5, expert-TP2, 2x Strix Halo, USB4 STREAM)"
+    vllm: false
+    cmd_override: /home/prod/strix-ds41-swap.sh run 5899
+    cmdStop: /home/prod/strix-ds41-swap.sh stop
+    proxy: http://127.0.0.1:5900
+    checkEndpoint: /v1/models
+    ttl: 0
+    unload_timeout: 60
+    container_name: strix-ds41-rank0
+    opencode_enabled: false
 
 
   # DROPPED 2026-11-18: the single-box gufo fallback route
   # (qwen3.8-flash-gguf, the UD-Q4_K_XL GGUF under the gufo engine) was
-  # removed from the m5ai01 router. The m5 pool now serves ONLY the strix 2-node backend above —
+  # removed from the m5ai01 router. The m5 pool now serves ONLY the strix 2-node model above (deepseek-v4.1-flash-tp2) —
   # the 2-node backend is the only serving target (user decision, 2026-11-18),
   # matching the desktop opencode m5 provider, which carries just that model.
   # The live box's gufo entry still exists with a few hand-tuned podman
@@ -118,6 +137,11 @@ llama_swap_routing:
     swap: true
     exclusive: true
     members:
+      # Only enabled models may appear here (llama-swap refuses to start
+      # when a member has no model config; the template guard enforces
+      # it at deploy time).
+      - "deepseek-v4.1-flash-tp2"
+      # gufo fallback DROPPED 2026-11-18 (the m5 pool routes only the 2-node model; see the DROPPED note in the catalog above).
 
 # USB4 RDMA persistence (usb4_rdma role, root-gated): this host's
 # side of the TB3 cable. tbv0 carries the RoCE address
@@ -125,3 +149,21 @@ llama_swap_routing:
 usb4_rdma_tbv0_ip: "198.51.100.1/24"
 usb4_rdma_tbv0_uuid: "00000000-0000-0000-0000-000000000000"
 
+# DeepSeek-V4.1-Flash TP2 engine pairing (strix_ds41 role): this box is the rank0/orchestrator side. The prod
+# layer renders /home/prod/strix-ds41-swap.sh (the catalog entry's cmd_override); the root layer (separate play)
+# owns the udev perms rule + the GRUB_DEFAULT pin so a reboot keeps the pool on the lab kernel. Everything except
+# the pair facts falls back to the role defaults; the prod->m5ai02 SSH key is a credential (out-of-band - only
+# its path is managed here).
+strix_ds41_managed: true
+strix_ds41_pair_role: rank0
+strix_ds41_peer_host: "192.0.2.64"
+strix_ds41_peer_user: "prod"
+strix_ds41_peer_ssh_key: "/home/prod/.ssh/id_ed25519_m5ai02"
+
+# ds41-guard (loop guard in front of the engine, always-on user unit on this box). default_sampling is applied to
+# requests that carry no temperature / top_p (the engine otherwise decodes greedy).
+ds41_guard_managed: true
+ds41_guard_config:
+  default_sampling:
+    temperature: 1.0
+    top_p: 1.0

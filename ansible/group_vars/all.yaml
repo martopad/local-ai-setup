@@ -108,7 +108,7 @@ vllm_endpoints:
     #  - headerTimeout (a known provider setting, NOT merged into the body):
     #    how long opencode waits for response headers. The default (300 s per
     #    the opencode v2.4.1 source, review 2026-11-25) is shorter than a cold
-    #    pair load (~440 s), during which llama-swap holds the request
+    #    DS41 pair load (~440 s), during which llama-swap holds the request
     #    silently, so the first request after a TTL unload would time out and
     #    be retried. 15 min covers a cold load plus queueing. Once headers
     #    arrive the engine's 10 s keepalives keep the stream alive.
@@ -120,6 +120,64 @@ vllm_endpoints:
     # from the m5 router catalog lands in host_vars/m5ai01.yaml in the same
     # cutover).
     models:
+      # DeepSeek V4.1 Flash (2026-11-21): the expert-TP2 "one 256 GB
+      # machine" — 748B total / 16B active (faster 2-node DECODE than mm31:
+      # 16B active < 23B, and the expert-TP2 split avoids the per-layer
+      # cross-node combine mm31's TP2 pays). context pinned to the verified
+      # 512K two-node recipe (the qualified two-node ceiling).
+      "deepseek-v4.1-flash-tp2":
+        context: 524288
+        output: 32768
+        name: "DeepSeek-V4.1-Flash TP2 (Q2 GGUF + c-u6 + K4/K5, expert-TP2, 2x Strix Halo, USB4 STREAM)"
+        capabilities:
+          # explicit: every DS41 request carries tools (opencode's default for a
+          # custom model; stated here so the config says what is in use).
+          # A BOOLEAN in the config schema (Model.Capabilities tools: bool). The
+          # {supported: ...} shape belongs to the built-in model catalog and makes
+          # opencode skip the whole provider as malformed (seen 2026-11-24).
+          tools: true
+          reasoning:
+            supported: true
+            toggle: true
+        variants:
+          # DS41 (DeepSeek-V4.1-Flash) thinks OFF by default: the serve runs
+          # with default_thinking=false (confirmed via /v1/capabilities), so a
+          # request that sets neither enable_thinking nor reasoning_effort runs
+          # in chat mode (no reasoning_content). To turn reasoning ON the
+          # request MUST send enable_thinking:true (a bool); reasoning_effort
+          # then modulates the depth. The engine reads each key from
+          # chat_template_kwargs first, then from the top level of the request
+          # (render_chat_prompt in src/serve/api.cpp); reasoning_effort counts
+          # only as a STRING tier (low/medium/high/xhigh/max, "minimal" = low,
+          # "none" = off) -- an integer effort is ignored. Each thinking tier
+          # below pairs enable_thinking:true with its effort tier. Verified
+          # live against the 512K pair, 2026-11-21: enable_thinking:true ->
+          # reasoning_content present; false/unset -> absent. Corrected
+          # 2026-11-24 from the engine source (tree 02b7e3e0).
+          - id: "no-thinking"
+            body:
+              chat_template_kwargs:
+                enable_thinking: false
+          - id: "low"
+            body:
+              chat_template_kwargs:
+                enable_thinking: true
+                reasoning_effort: low
+          - id: "medium"
+            body:
+              chat_template_kwargs:
+                enable_thinking: true
+                reasoning_effort: medium
+          - id: "high"
+            body:
+              chat_template_kwargs:
+                enable_thinking: true
+                reasoning_effort: high
+          - id: "max"
+            body:
+              chat_template_kwargs:
+                enable_thinking: true
+                reasoning_effort: max
 #  - provider: "vllm-b"
 #    name: "machine B (llama-swap / vLLM)"
 #    base_url: "http://192.168.0.x:8000/v1"
