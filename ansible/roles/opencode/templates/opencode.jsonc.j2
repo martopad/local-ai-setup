@@ -102,5 +102,17 @@
     }{{ "," if not loop.last }}
 {% endfor %}
   },
+{% if opencode_restrict_providers | default(true) | bool %}
+{# Only the local "desktop" provider and the vllm_endpoints providers are usable; every other provider
+   (opencode's own hosted models, ...) is denied and disappears from the catalog and the model picker.
+   Last matching statement wins, so the broad deny comes first. #}
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "desktop", "effect": "allow" }{{ "," if (vllm_endpoints | default([])) | length }}
+{% for ep in vllm_endpoints | default([]) %}
+    { "action": "provider.use", "resource": "{{ ep.provider }}", "effect": "allow" }{{ "," if not loop.last }}
+{% endfor %}
+  ],
+{% endif %}
   "model": "{{ opencode_default_model }}"
 }

@@ -1,8 +1,8 @@
 ---
-# opencode itself, pinned: the v2 plugin API is new (opencode-quirk-guard is written against 2.4.1), and v2
+# opencode itself, pinned: the v2 plugin API is new (opencode-quirk-guard was written against 2.4.1, running on 2.4.5), and v2
 # updates itself unless "autoupdate" is false (set in opencode.jsonc when this pin is on).
 opencode_pin_version: true
-opencode_version: "2.4.1"
+opencode_version: "2.4.5"
 opencode_npm_package: "@opencode/cli"
 opencode_install_prefix: "{{ ansible_user_dir }}/.local"
 
@@ -34,3 +34,8 @@ opencode_magic_context_historian_model: "{{ opencode_default_model }}"
 # a variant of that model in the opencode catalog (opencode_variants): no thinking, and request priority -1 so the
 # SGLang prefix cache evicts the historian's one-off prompts before the main session's prefix
 opencode_magic_context_historian_variant: "historian"
+
+# Hide every provider except "desktop" and the vllm_endpoints providers: renders `policies` (provider.use deny *,
+# then allow each of ours) into opencode.jsonc, which removes opencode's own hosted models from the catalog and the
+# model picker. false = leave all providers visible.
+opencode_restrict_providers: true
