@@ -2,7 +2,7 @@
 # Strix M3.1 engine wiring (gate: strix_mm31_managed).
 #
 # Two layers, split by the connection user (same pattern as
-# strix_glm5; the playbook runs each layer on its own connection so
+# strix_ds41; the playbook runs each layer on its own connection so
 # file ownership never drifts):
 #
 #  PROD LAYER (routine play, prod connection) — the launcher scripts
@@ -12,23 +12,23 @@
 #        stale pair, starts rank1 on the peer over prod-SSH, execs
 #        rank0 in the foreground on this box (llama-swap's
 #        load/stop/SIGTERM semantics stay clean, same contract as
-#        glm5-swap.sh).
+#        strix-ds41-swap.sh).
 #      rank1 host: /home/prod/strix-mm31-rank1.sh — detached nohup
 #        worker (start/stop/status).
 #
 #  ROOT LAYER (root-gated play, root connection):
 #      /etc/udev/rules.d/99-tbstream-perm.rules — /dev/tbstream0-3
 #        are 0660:prod so the prod containers can open the stream
-#        devices directly. (Same rule content as strix_glm5; the
+#        devices directly. (Same rule content as strix_ds41; the
 #        pool-level requirement is shared, so both roles may install
 #        it — identical content keeps the second run a no-op.)
 #      /etc/default/grub GRUB_DEFAULT pin to the strix lab kernel
-#      (lineinfile + grub-mkconfig handler; identical to the GLM pin
+#      (lineinfile + grub-mkconfig handler; identical to the DS41 pin
 #      — one kernel serves both pairs).
 #
 # Ordering contract: the prod layer lands BEFORE the llama_swap role
 # renders the catalog, so the mm31 cmd_override never points at a
-# missing script (same contract as strix_glm5 in the playbook).
+# missing script (same contract as strix_ds41 in the playbook).
 
 # ---------------- PROD LAYER ----------------
 
@@ -75,7 +75,7 @@
   # lineinfile keeps the rest of /etc/default/grub (the amd_gtt role
   # owns GRUB_CMDLINE_LINUX in the same file) untouched; the handler
   # regenerates /boot/grub/grub.cfg only when this line changes.
-  # Value must match strix_glm5's pin (same kernel, both pairs).
+  # Value must match strix_ds41's pin (same kernel, both pairs).
   ansible.builtin.lineinfile:
     path: /etc/default/grub
     regexp: '^GRUB_DEFAULT='

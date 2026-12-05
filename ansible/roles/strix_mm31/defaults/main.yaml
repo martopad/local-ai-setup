@@ -1,7 +1,7 @@
 # Strix MiniMax M3.1-Flash pair engine wiring (gate: strix_mm31_managed).
 #
 # Formalizes the out-of-band M3.1 bring-up (2026-11-15) into the repo,
-# mirroring the strix_glm5 role: the launcher scripts the llama-swap
+# mirroring the strix_ds41 role: the launcher scripts the llama-swap
 # catalog's mm31 cmd_override references (/home/prod/mm31-swap.sh on the
 # rank0 host, /home/prod/strix-mm31-rank1.sh on the rank1 host), the
 # shared /dev/tbstream udev perms rule, and the GRUB_DEFAULT pin that
@@ -27,7 +27,7 @@ strix_mm31_pair_role: none
 # The M3.1 pair needs the strix-qualified lab kernel for the USB4
 # STREAM transport (the plain 7.3.4-gentoo-dist kernel boots "invalid
 # hop" spam and tbstream ring allocation fails ENOMEM). Same kernel as
-# the GLM pair — keep this pin in lockstep with strix_glm5_grub_default.
+# the GLM pair — keep this pin in lockstep with strix_ds41_grub_default.
 strix_mm31_release: "7.3.0-rc5-strix-gpu-bosgame-20261111c"
 strix_mm31_grub_default: "Advanced options for Gentoo GNU/Linux>Gentoo GNU/Linux, with Linux 7.3.0-rc5-strix-gpu-bosgame-20261111c"
 

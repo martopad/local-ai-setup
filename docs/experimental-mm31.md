@@ -1,6 +1,6 @@
 # MM31 (MiniMax M3.1 Flash): experimental
 
-GLM-5.3-Flash is the supported model of this repository. MM31, the MiniMax M3.1 Flash EXL3 pair on the two Strix Halo
+DS41 (DeepSeek V4.1 Flash) is the supported model of this repository. MM31, the MiniMax M3.1 Flash EXL3 pair on the two Strix Halo
 nodes, lives on this branch (`experimental/mm31`) and is **not** maintained to the same standard.
 
 | Part | Where |
@@ -13,4 +13,4 @@ nodes, lives on this branch (`experimental/mm31`) and is **not** maintained to t
 **State.** The pool ran MM31 as a 2-in-flight agent lane (`--slots 2`, cross-turn prefix cache, `--capacity 204800`) on
 the published engine's M3.1 module, with the tool-call parser port image.
 
-**Merging.** The branch is built on `main`. Merging it back adds MM31 to the catalog next to GLM.
+**Merging.** The branch is built on `main`. Merging it back adds MM31 to the catalog next to DS41.
